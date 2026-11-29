@@ -1,3 +1,4 @@
+#[cfg(any(target_os = "macos", test))]
 pub const LABEL: &str = "xyz.neitomic.gist";
 
 pub fn install() -> Result<(), String> {
@@ -274,6 +275,7 @@ mod macos {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub fn plist_body(bin: &str, bind: &str, data: &str, stdout: &str, stderr: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -316,6 +318,7 @@ pub fn plist_body(bin: &str, bind: &str, data: &str, stdout: &str, stderr: &str)
     )
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")

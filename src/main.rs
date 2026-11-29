@@ -1105,7 +1105,7 @@ async fn comments_get(
 ) -> Response {
     let (meta, body) = match load_for_comment(&app, &project, &slug).await {
         Ok(pair) => pair,
-        Err(res) => return res,
+        Err(e) => return store_error(e),
     };
     match comments::list_doc(&app.store, &meta, &body, &origin(&app, &headers)).await {
         Ok(list) => Json(serde_json::json!({ "comments": list })).into_response(),
@@ -1122,7 +1122,7 @@ async fn comments_post(
 ) -> Response {
     let (meta, body) = match load_for_comment(&app, &project, &slug).await {
         Ok(pair) => pair,
-        Err(res) => return res,
+        Err(e) => return store_error(e),
     };
     let by = author_from(&headers, form.by.as_deref());
     let note = comments::NewNote {
@@ -1156,7 +1156,7 @@ async fn comments_reply(
 ) -> Response {
     let meta = match load_meta_for_comment(&app, &project, &slug).await {
         Ok(meta) => meta,
-        Err(res) => return res,
+        Err(e) => return store_error(e),
     };
     let by = author_from(&headers, form.by.as_deref());
     match comments::reply(
@@ -1202,7 +1202,7 @@ async fn set_comment_resolved(
 ) -> Response {
     let meta = match load_meta_for_comment(&app, &project, &slug).await {
         Ok(meta) => meta,
-        Err(res) => return res,
+        Err(e) => return store_error(e),
     };
     match comments::set_resolved(
         &app.store,
@@ -1225,7 +1225,7 @@ async fn comments_delete(
 ) -> Response {
     let meta = match load_meta_for_comment(&app, &project, &slug).await {
         Ok(meta) => meta,
-        Err(res) => return res,
+        Err(e) => return store_error(e),
     };
     match comments::delete_comment(&app.store, &meta, &id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
@@ -1250,29 +1250,19 @@ async fn load_meta_for_comment(
     app: &App,
     project: &str,
     slug: &str,
-) -> Result<store::Meta, Response> {
-    let Some(project) = checked_project(project) else {
-        return Err((StatusCode::BAD_REQUEST, "invalid project or slug").into_response());
-    };
-    let Some(slug) = checked_slug(slug) else {
-        return Err((StatusCode::BAD_REQUEST, "invalid project or slug").into_response());
-    };
-    match app.store.get_meta(&project, &slug).await {
-        Ok(meta) => Ok(meta),
-        Err(e) => Err(store_error(e)),
-    }
+) -> Result<store::Meta, StoreError> {
+    let project = checked_project(project).ok_or(StoreError::BadSlug)?;
+    let slug = checked_slug(slug).ok_or(StoreError::BadSlug)?;
+    app.store.get_meta(&project, &slug).await
 }
 
 async fn load_for_comment(
     app: &App,
     project: &str,
     slug: &str,
-) -> Result<(store::Meta, Vec<u8>), Response> {
+) -> Result<(store::Meta, Vec<u8>), StoreError> {
     let meta = load_meta_for_comment(app, project, slug).await?;
-    let body = match app.store.get_content(&meta.project, &meta.slug).await {
-        Ok(body) => body,
-        Err(e) => return Err(store_error(e)),
-    };
+    let body = app.store.get_content(&meta.project, &meta.slug).await?;
     Ok((meta, body))
 }
 
