@@ -49,6 +49,30 @@ curl -fsS -X PUT "$GIST_URL/d/$PROJECT/$SLUG/media/images/hero.png" \
 
 `X-Gist-Media: replace` on the page PUT clears the previous media set.
 
+## Comments
+
+Threads live on a passage. Before you replace a document, read them:
+
+```bash
+gist comments
+gist comments PROJECT/SLUG
+```
+
+Each thread has `quote`, `anchor` (`matched`, `changed`, `moved`, `lost`), and `url`. The quote is the rendered sentence. After you handle one, reply and resolve it:
+
+```bash
+gist comments PROJECT/SLUG --reply ID --body "Updated the figure."
+gist comments PROJECT/SLUG --resolve ID
+```
+
+To ask about a sentence you just wrote:
+
+```bash
+gist comments PROJECT/SLUG --quote "exact rendered words" --body "Is this the prod cluster?" --by "agent"
+```
+
+The PUT response lists each thread's `anchor` after the rewrite. A thread stays on a passage you rewrote when that passage survives. Say what you changed in the thread.
+
 ## Do not
 
 - Put the token in a document, a URL query, or a chat message.

@@ -192,7 +192,7 @@ fn trim_slash(s: &str) -> String {
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let tmp = path.with_extension("config.tmp");
+    let tmp = path.with_extension(format!("config.{}.tmp", nanoid::nanoid!(8)));
     {
         let mut opts = fs::OpenOptions::new();
         opts.write(true).create(true).truncate(true);

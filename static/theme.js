@@ -18,6 +18,26 @@
     root.setAttribute("data-theme", t);
     root.setAttribute("data-font", f);
     root.lang = f === "vie" ? "vi" : "en";
+    syncButtons();
+  }
+
+  function syncButtons() {
+    var themeGroup = document.getElementById("color-scheme");
+    if (themeGroup) {
+      themeGroup.querySelectorAll("button[data-theme-val]").forEach(function (btn) {
+        var on = btn.getAttribute("data-theme-val") === theme;
+        btn.classList.toggle("active", on);
+        btn.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+    }
+    var fontGroup = document.getElementById("font-face");
+    if (fontGroup) {
+      fontGroup.querySelectorAll("button[data-font-val]").forEach(function (btn) {
+        var on = btn.getAttribute("data-font-val") === font;
+        btn.classList.toggle("active", on);
+        btn.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+    }
   }
 
   function onReady(fn) {
@@ -53,6 +73,8 @@
     return t.getDate() + " " + months[t.getMonth()] + " " + t.getFullYear();
   }
 
+  window.__gistLocalTime = localTimeLabel;
+
   function showLocalTimes() {
     Array.prototype.forEach.call(document.querySelectorAll("time[datetime]"), function (el) {
       var label = localTimeLabel(el.getAttribute("datetime"));
@@ -60,30 +82,99 @@
     });
   }
 
+  function wireSearchShortcut() {
+    var input = document.getElementById("inbox-search");
+    if (!input) return;
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
+      var tag = document.activeElement && document.activeElement.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || (document.activeElement && document.activeElement.isContentEditable)) {
+        return;
+      }
+      e.preventDefault();
+      input.focus();
+      input.select();
+    });
+  }
+
+  function wireTokenToggle() {
+    var btn = document.getElementById("toggle-token");
+    var input = document.getElementById("token");
+    if (!btn || !input) return;
+    btn.addEventListener("click", function () {
+      var reveal = input.type === "password";
+      input.type = reveal ? "text" : "password";
+      btn.textContent = reveal ? "Hide" : "Show";
+      btn.setAttribute("aria-label", reveal ? "Hide token" : "Show token");
+    });
+  }
+
+  function wireDropzone() {
+    var zone = document.getElementById("file-dropzone");
+    var input = document.getElementById("file");
+    var label = document.getElementById("file-dropzone-name");
+    if (!zone || !input) return;
+    function showName() {
+      if (!label) return;
+      var f = input.files && input.files[0];
+      label.textContent = f ? f.name : "";
+    }
+    input.addEventListener("change", showName);
+    ["dragenter", "dragover"].forEach(function (ev) {
+      zone.addEventListener(ev, function (e) {
+        e.preventDefault();
+        zone.classList.add("is-dragover");
+      });
+    });
+    ["dragleave", "drop"].forEach(function (ev) {
+      zone.addEventListener(ev, function (e) {
+        e.preventDefault();
+        zone.classList.remove("is-dragover");
+      });
+    });
+    zone.addEventListener("drop", function (e) {
+      var files = e.dataTransfer && e.dataTransfer.files;
+      if (!files || !files.length) return;
+      try {
+        input.files = files;
+      } catch (err) {}
+      showName();
+    });
+  }
+
   onReady(function () {
     showLocalTimes();
-    var sel = document.getElementById("color-scheme");
-    if (sel) {
-      sel.value = theme;
-      sel.addEventListener("change", function () {
-        var t = sel.value;
-        if (t !== "light" && t !== "dark") t = "auto";
-        try {
-          localStorage.setItem(THEME_KEY, t);
-        } catch (e) {}
-        apply(t, font);
+    syncButtons();
+
+    var themeGroup = document.getElementById("color-scheme");
+    if (themeGroup) {
+      themeGroup.querySelectorAll("button[data-theme-val]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var t = btn.getAttribute("data-theme-val");
+          if (t !== "light" && t !== "dark") t = "auto";
+          try {
+            localStorage.setItem(THEME_KEY, t);
+          } catch (e) {}
+          apply(t, font);
+        });
       });
     }
 
-    var fontSel = document.getElementById("font-face");
-    if (!fontSel) return;
-    fontSel.value = font;
-    fontSel.addEventListener("change", function () {
-      var f = fontSel.value === "vie" ? "vie" : "eng";
-      try {
-        localStorage.setItem(FONT_KEY, f);
-      } catch (e) {}
-      apply(theme, f);
-    });
+    var fontGroup = document.getElementById("font-face");
+    if (fontGroup) {
+      fontGroup.querySelectorAll("button[data-font-val]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var f = btn.getAttribute("data-font-val") === "vie" ? "vie" : "eng";
+          try {
+            localStorage.setItem(FONT_KEY, f);
+          } catch (e) {}
+          apply(theme, f);
+        });
+      });
+    }
+
+    wireSearchShortcut();
+    wireTokenToggle();
+    wireDropzone();
   });
 })();

@@ -47,12 +47,57 @@ curl -fsS -X PUT "$GIST_URL/d/$PROJECT/$SLUG/media/images/hero.png" \
 ```
 
 `X-Gist-Media: replace` on the page PUT deletes the previous media files. Relative media paths are rewritten to `/d/$PROJECT/$SLUG/media/...`. Links to other documents (`design.md`) stay as they are. Scripts and stylesheets in uploaded HTML do not run.
-- Response JSON has `url` — that is what you give the human.
+- Response JSON has `url` — that is what you give the human. It also has `comments`: each existing thread's `id` and `anchor` after this rewrite (`matched`, `changed`, `moved`, or `lost`).
 
 ```bash
 # list
 curl -fsS "$GIST_URL/api/docs" -H "Authorization: Bearer $GIST_TOKEN"
 ```
+
+## Comments
+
+A comment is a thread on a passage. Read the open ones before you replace a document. The quote is the rendered sentence, the words as they appear on the page.
+
+```bash
+gist comments
+gist comments "$PROJECT/$SLUG"
+```
+
+Or:
+
+```bash
+curl -fsS "$GIST_URL/api/comments" -H "Authorization: Bearer $GIST_TOKEN"
+curl -fsS "$GIST_URL/d/$PROJECT/$SLUG/comments" -H "Authorization: Bearer $GIST_TOKEN"
+```
+
+Each thread has `quote`, `block`, `anchor`, `notes`, and `url`. `url` opens the page on that thread.
+
+`matched` means the quote is still in the passage. `changed` means the passage is still there and the quoted words are not. `moved` means the quote now lives on a different passage. `lost` means the passage is gone.
+
+After you do what a thread asks, reply on it and resolve it:
+
+```bash
+gist comments "$PROJECT/$SLUG" --reply "$ID" --body "Updated the figure."
+gist comments "$PROJECT/$SLUG" --resolve "$ID"
+```
+
+To ask about a sentence you just wrote, attach a comment. `--by` is the name on the note. `X-Gist-Author` does the same on a POST.
+
+```bash
+gist comments "$PROJECT/$SLUG" --quote "exact rendered words" --body "Is this the prod cluster?" --by "agent"
+```
+
+```bash
+curl -fsS -X POST "$GIST_URL/d/$PROJECT/$SLUG/comments" \
+  -H "Authorization: Bearer $GIST_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "X-Gist-Author: agent" \
+  -d '{"quote":"exact rendered words","body":"Is this the prod cluster?"}'
+```
+
+Reply: `POST /d/$PROJECT/$SLUG/comments/$ID` with `{"body":"..."}`. Resolve: `POST .../comments/$ID/resolve`. Reopen: `POST .../reopen`. Delete: `DELETE .../comments/$ID`.
+
+A chat line that points at "the second paragraph" is a worse version of a thread on that paragraph. Say what you changed in the thread.
 
 ## Do not
 

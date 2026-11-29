@@ -59,6 +59,13 @@ mod macos {
         maybe_install_path_bin(&bin)?;
 
         let token = resolve_token(&data)?;
+        // Persist config before starting launchd so the daemon reads the exact
+        // same token (including when GIST_TOKEN was passed in the environment).
+        let mut cfg = config::load_file(&config::path()).unwrap_or_default();
+        cfg = config::apply_listen(cfg, &bind, None, &token);
+        let path =
+            config::save(&cfg).map_err(|e| format!("write {}: {e}", config::path().display()))?;
+
         let plist = plist_body(
             bin.to_str().ok_or("binary path is not UTF-8")?,
             &bind,
@@ -75,11 +82,6 @@ mod macos {
 
         let local = config::loopback_url(&bind);
         wait_healthy(&local)?;
-
-        let mut cfg = config::load_file(&config::path()).unwrap_or_default();
-        cfg = config::apply_listen(cfg, &bind, None, &token);
-        let path =
-            config::save(&cfg).map_err(|e| format!("write {}: {e}", config::path().display()))?;
 
         println!("installed {LABEL}");
         println!("  browse    {}", cfg.cli_url());
@@ -212,11 +214,13 @@ mod macos {
     }
 
     fn resolve_token(data: &Path) -> Result<String, String> {
+        let token_path = data.join(".token");
         if let Ok(t) = std::env::var("GIST_TOKEN") {
             let t = t.trim().to_string();
             if t.len() < 16 {
                 return Err("GIST_TOKEN must be at least 16 characters".into());
             }
+            write_token_file(&token_path, &t)?;
             return Ok(t);
         }
         if let Some(cfg) = config::load_file(&config::path()) {
@@ -224,23 +228,26 @@ mod macos {
                 return Ok(cfg.token);
             }
         }
-        let path = data.join(".token");
-        if let Ok(existing) = fs::read_to_string(&path) {
+        if let Ok(existing) = fs::read_to_string(&token_path) {
             let t = existing.trim().to_string();
             if t.len() >= 16 {
                 return Ok(t);
             }
         }
         let generated = format!("gst_{}", nanoid::nanoid!(32));
+        write_token_file(&token_path, &generated)?;
+        Ok(generated)
+    }
+
+    fn write_token_file(path: &Path, token: &str) -> Result<(), String> {
         let mut f = fs::OpenOptions::new()
             .write(true)
             .create(true)
             .truncate(true)
             .mode(0o600)
-            .open(&path)
+            .open(path)
             .map_err(|e| format!("{}: {e}", path.display()))?;
-        writeln!(f, "{generated}").map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(generated)
+        writeln!(f, "{token}").map_err(|e| format!("{}: {e}", path.display()))
     }
 
     fn write_plist(path: &Path, body: &str) -> Result<(), String> {

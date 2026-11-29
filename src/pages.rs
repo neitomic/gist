@@ -7,18 +7,33 @@ use time::OffsetDateTime;
 
 const CSS: &str = r#"
 :root {
-  --bg: #f4efe6;
-  --ink: #1c1916;
-  --muted: #6b635b;
-  --line: #ddd4c6;
-  --paper: #fffdf8;
-  --accent: #8a3b12;
-  --link: #1a4f9c;
-  --chip: #ece4d6;
-  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --bg: #f6f2ea;
+  --paper: #fffdf9;
+  --subtle: #eee7da;
+  --hover: #f2ece0;
+  --ink: #1b1815;
+  --ink-2: #474038;
+  --muted: #766d63;
+  --line: #e4dccf;
+  --line-strong: #cfc5b5;
+  --accent: #9a3f15;
+  --accent-soft: color-mix(in srgb, #9a3f15 11%, transparent);
+  --accent-mark: color-mix(in srgb, #d97706 20%, transparent);
+  --accent-mark-active: color-mix(in srgb, #d97706 38%, transparent);
+  --link: #1c539e;
+  --chip: #eee7da;
+  --danger: #b42318;
+  --danger-soft: color-mix(in srgb, #b42318 10%, transparent);
+  --shadow-sm: 0 1px 2px rgba(27, 24, 21, 0.04);
+  --shadow-md: 0 10px 28px rgba(27, 24, 21, 0.09);
+  --sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --prose: var(--sans);
   /* Narrow is the reading measure. Medium and Wide are chosen on the page. */
   --page: 40rem;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
   color-scheme: light dark;
 }
 html[data-width="m"] { --page: 60rem; }
@@ -28,25 +43,47 @@ html:not([data-width]):has(#width-l:checked) { --page: 100%; }
 html[data-theme="light"] { color-scheme: light; }
 html[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #141210;
-  --ink: #f3ece3;
-  --muted: #a3988c;
-  --line: #3a342d;
-  --paper: #1c1916;
-  --accent: #e08a55;
-  --link: #c5daf8;
-  --chip: #2a2520;
+  --bg: #13110f;
+  --paper: #1b1815;
+  --subtle: #25211d;
+  --hover: #211d19;
+  --ink: #f3ede4;
+  --ink-2: #cfc6ba;
+  --muted: #978c80;
+  --line: #2d2823;
+  --line-strong: #413a32;
+  --accent: #e58e58;
+  --accent-soft: color-mix(in srgb, #e58e58 15%, transparent);
+  --accent-mark: color-mix(in srgb, #e58e58 22%, transparent);
+  --accent-mark-active: color-mix(in srgb, #e58e58 40%, transparent);
+  --link: #8fb8f8;
+  --chip: #25211d;
+  --danger: #f06a5d;
+  --danger-soft: color-mix(in srgb, #f06a5d 15%, transparent);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.45);
 }
 @media (prefers-color-scheme: dark) {
   html[data-theme="auto"] {
-    --bg: #141210;
-    --ink: #f3ece3;
-    --muted: #a3988c;
-    --line: #3a342d;
-    --paper: #1c1916;
-    --accent: #e08a55;
-    --link: #c5daf8;
-    --chip: #2a2520;
+    --bg: #13110f;
+    --paper: #1b1815;
+    --subtle: #25211d;
+    --hover: #211d19;
+    --ink: #f3ede4;
+    --ink-2: #cfc6ba;
+    --muted: #978c80;
+    --line: #2d2823;
+    --line-strong: #413a32;
+    --accent: #e58e58;
+    --accent-soft: color-mix(in srgb, #e58e58 15%, transparent);
+    --accent-mark: color-mix(in srgb, #e58e58 22%, transparent);
+    --accent-mark-active: color-mix(in srgb, #e58e58 40%, transparent);
+    --link: #8fb8f8;
+    --chip: #25211d;
+    --danger: #f06a5d;
+    --danger-soft: color-mix(in srgb, #f06a5d 15%, transparent);
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+    --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.45);
   }
 }
 html[data-font="vie"] {
@@ -56,109 +93,388 @@ html[data-font="vie"] {
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; overflow-x: clip; }
 body {
-  font: 16px/1.5 var(--sans);
+  font: 15px/1.55 var(--sans);
   background: var(--bg);
   color: var(--ink);
+  -webkit-font-smoothing: antialiased;
 }
-a { color: var(--accent); }
-header.app, footer.app, main { width: min(840px, calc(100% - 32px)); margin: 0 auto; min-width: 0; }
-body.doc-page header.app, body.doc-page footer.app, body.doc-page main {
-  width: min(var(--page), calc(100% - 32px));
+a { color: var(--link); }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; padding: 0;
 }
+
+/* Unified sticky top chrome */
 header.app {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 28px 0 16px; border-bottom: 1px solid var(--line); margin-bottom: 24px;
-  gap: 16px;
+  position: sticky; top: 0; z-index: 40;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line);
 }
-header.app h1 { font-size: 1.05rem; font-weight: 650; letter-spacing: 0.02em; margin: 0; }
-header.app h1 a { color: inherit; text-decoration: none; }
-header.app .header-end { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
-header.app nav { display: flex; gap: 16px; color: var(--muted); font-size: 0.9rem; }
-label.scheme-pick { margin: 0; }
-label.scheme-pick select {
-  width: auto; padding: 4px 8px; border: 1px solid var(--line);
-  border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit;
-  font-size: 0.85rem;
+.topbar-inner {
+  max-width: 1320px; margin: 0 auto; min-height: 54px; padding: 8px 24px;
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
 }
+.brand-group { display: flex; align-items: center; gap: 10px; min-width: 0; }
+header.app h1 { margin: 0; font-size: 1rem; font-weight: 700; letter-spacing: -0.02em; }
+.brand {
+  display: inline-flex; align-items: center; gap: 7px;
+  color: var(--ink); text-decoration: none;
+}
+.brand-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); display: inline-block; }
+.crumb {
+  display: inline-flex; align-items: center; gap: 8px;
+  color: var(--muted); font-size: 0.86rem; min-width: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.crumb .sep { opacity: 0.45; }
+.crumb a { color: var(--muted); text-decoration: none; }
+.crumb a:hover { color: var(--ink); }
+.crumb .current { color: var(--ink-2); font-family: var(--mono); font-size: 0.8rem; }
+
+header.app .header-end { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+header.app nav { display: flex; align-items: center; gap: 6px; font-size: 0.84rem; }
+header.app nav form { display: inline; margin: 0; }
+.nav-sep { width: 1px; height: 18px; background: var(--line); flex-shrink: 0; }
+
+/* Segmented pills in header and toolbar */
+.seg {
+  display: inline-flex; align-items: center; padding: 2px;
+  background: var(--subtle); border: 1px solid var(--line); border-radius: 8px;
+  gap: 1px;
+}
+.seg button {
+  border: 0; background: transparent; color: var(--muted);
+  height: 24px; padding: 0 8px; border-radius: 6px; font-size: 0.76rem; font-weight: 560;
+  display: inline-flex; align-items: center; justify-content: center; transition: 120ms ease;
+}
+.seg button:hover { color: var(--ink); }
+.seg button.active, .seg button[aria-pressed="true"] {
+  background: var(--paper); color: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.nav-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px;
+  border-radius: 7px; border: 0; background: transparent; color: var(--ink-2);
+  font-size: 0.84rem; font-weight: 520; text-decoration: none; transition: 120ms ease;
+}
+.nav-btn:hover { background: var(--subtle); color: var(--ink); text-decoration: none; }
+.nav-btn.primary { background: var(--ink); color: var(--bg); font-weight: 560; }
+.nav-btn.primary:hover { opacity: 0.9; background: var(--ink); color: var(--bg); }
+.nav-btn.quiet { color: var(--muted); font-size: 0.8rem; padding: 0 8px; }
+.nav-btn.quiet:hover { color: var(--ink); }
+
+main { width: min(820px, calc(100% - 32px)); margin: 28px auto 0; min-width: 0; }
+footer.app {
+  width: min(820px, calc(100% - 32px)); margin: 0 auto;
+  color: var(--muted); font-size: 0.78rem; padding: 32px 0 48px; text-align: center;
+}
+body.doc-page main { width: min(1320px, calc(100% - 32px)); margin: 22px auto 0; }
+body.doc-page footer.app { display: none; }
+
 .muted { color: var(--muted); }
-.error { color: var(--accent); margin: 0 0 12px; }
-.login-wrap { max-width: 420px; margin: 12px auto 0; }
-.login-wrap h2 { margin: 0 0 8px; }
-.login-wrap form p { margin: 0 0 12px; }
-.login-wrap button { width: 100%; margin-top: 4px; }
+.error {
+  color: var(--danger); background: var(--danger-soft);
+  border: 1px solid color-mix(in srgb, var(--danger) 25%, transparent);
+  border-radius: 8px; padding: 9px 12px; font-size: 0.86rem; margin: 0;
+}
+
+/* Cards & inputs */
 .card {
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 8px 8px;
-  margin: 0 0 16px;
+  background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm); margin: 0 0 16px;
 }
-.card.pad { padding: 18px 20px; }
-label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; }
-input[type=password], input[type=text], input[type=file], input[type=search] {
-  width: 100%; padding: 10px 12px; border: 1px solid var(--line);
-  border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit;
+.card.pad { padding: 24px; }
+.form-stack { display: flex; flex-direction: column; gap: 16px; }
+.field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.field label { display: block; font-size: 0.78rem; font-weight: 560; color: var(--muted); margin-bottom: 5px; }
+input[type=password], input[type=text], input[type=search] {
+  width: 100%; height: 38px; padding: 0 12px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-size: 0.9rem;
+  transition: border-color 120ms ease;
 }
-button, .btn {
-  display: inline-block; border: 0; border-radius: 8px; padding: 9px 14px;
-  background: var(--ink); color: var(--bg); font: inherit; cursor: pointer;
-  text-decoration: none;
+input[type=file] {
+  width: 100%; padding: 8px 10px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-size: 0.86rem;
 }
+input:focus { border-color: var(--line-strong); outline: none; }
+
+button.solid, .btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 36px; border: 0; border-radius: 8px; padding: 0 16px;
+  background: var(--ink); color: var(--bg); font: inherit; font-size: 0.88rem; font-weight: 560;
+  text-decoration: none; transition: opacity 120ms ease;
+}
+button.solid:hover, .btn:hover { opacity: 0.92; text-decoration: none; }
 button.ghost, a.ghost, .btn.ghost {
-  background: transparent; color: var(--ink); border: 1px solid var(--line);
+  background: var(--paper); color: var(--ink-2); border: 1px solid var(--line);
 }
-button.danger { background: var(--accent); color: #fffdf8; }
-.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-.toolbar {
-  display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
-  justify-content: space-between; margin-bottom: 14px;
+button.ghost:hover, a.ghost:hover, .btn.ghost:hover { border-color: var(--line-strong); color: var(--ink); opacity: 1; }
+
+/* Login */
+.login-wrap { max-width: 380px; margin: 48px auto 0; }
+.login-head { text-align: center; margin-bottom: 20px; }
+.login-head h2 { margin: 0 0 6px; font-size: 1.25rem; letter-spacing: -0.02em; }
+.login-head p { margin: 0; color: var(--muted); font-size: 0.88rem; }
+.token-row { position: relative; display: flex; align-items: center; }
+.token-row input { padding-right: 58px; }
+.token-eye {
+  position: absolute; right: 6px; border: 0; background: transparent; color: var(--muted);
+  font-size: 0.76rem; font-weight: 540; padding: 4px 8px; border-radius: 6px;
 }
-.toolbar form { display: flex; gap: 8px; flex: 1; min-width: 220px; }
-.toolbar form input { flex: 1; }
-.kinds { display: flex; flex-wrap: wrap; gap: 6px; }
+.token-eye:hover { color: var(--ink); background: var(--subtle); }
+.login-hint { margin: 0; font-size: 0.78rem; color: var(--muted); text-align: center; }
+
+/* Drop form */
+.drop-wrap { max-width: 580px; margin: 4px auto 0; }
+.drop-wrap h2 { margin: 0 0 4px; font-size: 1.3rem; letter-spacing: -0.02em; }
+.drop-sub { margin: 0 0 18px; color: var(--muted); font-size: 0.88rem; }
+.dropzone {
+  display: block; border: 1.5px dashed var(--line-strong); border-radius: var(--radius-md);
+  background: var(--bg); padding: 28px 20px; text-align: center; cursor: pointer;
+  transition: 140ms ease;
+}
+.dropzone:hover, .dropzone.is-dragover { border-color: var(--accent); background: var(--accent-soft); }
+.dropzone strong { display: block; font-size: 0.94rem; color: var(--ink); margin-bottom: 4px; }
+.dropzone span { font-size: 0.8rem; color: var(--muted); }
+.dropzone-name {
+  margin-top: 8px; font-family: var(--mono); font-size: 0.8rem; color: var(--accent); font-weight: 600;
+}
+.form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+
+/* Inbox */
+.search-row { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+.search-form { position: relative; flex: 1; display: flex; align-items: center; }
+.search-icon {
+  position: absolute; left: 13px; width: 15px; height: 15px; color: var(--muted); pointer-events: none;
+}
+.search-form input[type=search] {
+  height: 40px; padding: 0 42px 0 38px;
+  background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm); font-size: 0.92rem;
+}
+.search-kbd {
+  position: absolute; right: 11px; font-family: var(--mono); font-size: 0.72rem;
+  color: var(--muted); background: var(--subtle); border: 1px solid var(--line);
+  border-radius: 5px; padding: 1px 6px; pointer-events: none;
+}
+.search-clear {
+  position: absolute; right: 9px; width: 22px; height: 22px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--muted); text-decoration: none; font-size: 0.95rem;
+}
+.search-clear:hover { background: var(--subtle); color: var(--ink); text-decoration: none; }
+
+.open-filter-btn {
+  height: 40px; padding: 0 13px; border-radius: var(--radius-md);
+  border: 1px solid var(--line); background: var(--paper); color: var(--ink-2);
+  display: inline-flex; align-items: center; gap: 7px; font-size: 0.84rem; font-weight: 560;
+  white-space: nowrap; text-decoration: none; box-shadow: var(--shadow-sm); transition: 120ms ease;
+}
+.open-filter-btn:hover { border-color: var(--line-strong); color: var(--ink); text-decoration: none; }
+.open-filter-btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.open-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+
+.filter-strip {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  margin-bottom: 20px;
+}
+.projects, .kinds { display: flex; flex-wrap: wrap; gap: 6px; }
+.projects a {
+  height: 28px; padding: 0 11px; border-radius: 999px;
+  background: var(--subtle); color: var(--ink-2); text-decoration: none;
+  font-size: 0.8rem; font-weight: 520; display: inline-flex; align-items: center; gap: 6px;
+  transition: 120ms ease;
+}
+.projects a:hover { background: var(--line); text-decoration: none; }
+.projects a.on { background: var(--ink); color: var(--bg); }
+.projects a .cnt { font-size: 0.72rem; opacity: 0.65; font-variant-numeric: tabular-nums; }
+
 .kinds a {
-  text-decoration: none; color: var(--muted); background: var(--chip);
-  border-radius: 999px; padding: 4px 10px; font-size: 0.8rem;
+  height: 26px; padding: 0 10px; border-radius: 999px;
+  border: 1px solid var(--line); background: transparent; color: var(--muted);
+  text-decoration: none; font-size: 0.76rem; font-weight: 500;
+  display: inline-flex; align-items: center; transition: 120ms ease;
 }
-.kinds a.on { background: var(--ink); color: var(--bg); }
-.count { font-size: 0.85rem; color: var(--muted); margin: 0 0 10px; }
-ul.docs { list-style: none; padding: 0; margin: 0; }
+.kinds a:hover { color: var(--ink); border-color: var(--line-strong); text-decoration: none; }
+.kinds a.on { background: var(--paper); color: var(--ink); border-color: var(--ink); }
+
+.count { font-size: 0.8rem; color: var(--muted); margin: 0 0 14px; }
+.project-block { margin: 0 0 24px; }
+.project-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  padding: 0 4px 8px;
+}
+.project-head h2 {
+  margin: 0; font-size: 0.76rem; font-weight: 660; text-transform: uppercase;
+  letter-spacing: 0.06em; color: var(--muted);
+}
+.project-head h2 a { color: inherit; text-decoration: none; }
+.project-head h2 a:hover { color: var(--ink); }
+.project-head .n { color: var(--muted); font-size: 0.76rem; font-variant-numeric: tabular-nums; }
+
+ul.docs { list-style: none; padding: 0; margin: 0; overflow: hidden; border-radius: var(--radius-lg); }
 ul.docs li { border-bottom: 1px solid var(--line); }
 ul.docs li:last-child { border-bottom: 0; }
+.doc-item {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  transition: background 110ms ease;
+}
+.doc-item:hover { background: var(--hover); }
 ul.docs a.row-link {
-  display: grid; grid-template-columns: 52px 1fr auto; gap: 12px;
-  align-items: center; padding: 12px 12px; text-decoration: none; color: inherit;
-  border-radius: 8px;
+  display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 14px;
+  align-items: center; padding: 13px 12px 13px 16px; text-decoration: none; color: inherit;
+  min-width: 0;
 }
-ul.docs a.row-link:hover { background: var(--bg); }
 .badge {
-  display: grid; place-items: center; width: 44px; height: 44px;
-  border-radius: 10px; background: var(--chip); color: var(--muted);
-  font-size: 0.68rem; font-weight: 700; letter-spacing: 0.04em;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 42px; height: 24px; border-radius: 6px;
+  background: var(--subtle); color: var(--ink-2);
+  font-family: var(--mono); font-size: 0.68rem; font-weight: 700; letter-spacing: 0.04em;
 }
-ul.docs .title { font-weight: 650; }
-ul.docs .sub { color: var(--muted); font-size: 0.88rem; }
-.when { color: var(--muted); font-size: 0.82rem; white-space: nowrap; }
+.badge.k-html { background: color-mix(in srgb, var(--link) 12%, transparent); color: var(--link); }
+.badge.k-pdf { background: var(--accent-soft); color: var(--accent); }
+.badge.k-image { background: color-mix(in srgb, #15803d 12%, transparent); color: #15803d; }
+html[data-theme="dark"] .badge.k-image { color: #6ee7b7; }
+@media (prefers-color-scheme: dark) {
+  html[data-theme="auto"] .badge.k-image { color: #6ee7b7; }
+}
+
+.row-main { min-width: 0; }
+.row-title-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+ul.docs .title { font-weight: 600; font-size: 0.96rem; letter-spacing: -0.01em; color: var(--ink); }
+.open-comments {
+  display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px;
+  font-size: 0.72rem; font-weight: 600; background: var(--accent-soft); color: var(--accent);
+}
+ul.docs .sub { color: var(--muted); font-size: 0.8rem; margin-top: 2px; }
+ul.docs .sub code { font-family: var(--mono); font-size: 0.77rem; }
+
+.row-end {
+  display: flex; align-items: center; gap: 10px; padding-right: 16px;
+}
+.row-quick { display: flex; gap: 4px; opacity: 0; transition: opacity 120ms ease; }
+.doc-item:hover .row-quick, .doc-item:focus-within .row-quick { opacity: 1; }
+.row-quick a {
+  font-size: 0.72rem; padding: 2px 7px; border-radius: 5px;
+  border: 1px solid var(--line); background: var(--paper); color: var(--muted); text-decoration: none;
+}
+.row-quick a:hover { color: var(--ink); border-color: var(--line-strong); text-decoration: none; }
+.when { color: var(--muted); font-size: 0.78rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* Document utility bar */
+.doc-head {
+  margin: 0 auto 18px; max-width: var(--page);
+  display: flex; flex-direction: column; gap: 10px;
+}
+.doc-head-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+}
+.doc-head h2 { margin: 0; font-size: 1.3rem; font-weight: 680; letter-spacing: -0.02em; }
+.meta-line { font-size: 0.82rem; color: var(--muted); margin: 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+
+.tool-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 30px; padding: 0 10px; border-radius: 7px;
+  border: 1px solid var(--line); background: var(--paper); color: var(--ink-2);
+  font-size: 0.8rem; font-weight: 520; text-decoration: none;
+  box-shadow: var(--shadow-sm); transition: 120ms ease; cursor: pointer;
+}
+.tool-btn:hover { border-color: var(--line-strong); color: var(--ink); text-decoration: none; }
+.tool-btn[aria-pressed="true"], .tool-btn.is-on { background: var(--subtle); border-color: var(--line-strong); color: var(--ink); }
+.tool-btn .badge-num {
+  background: var(--accent); color: #fff; font-size: 0.68rem; font-weight: 700;
+  padding: 0 5px; height: 16px; min-width: 16px; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+
+.toc-check {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; padding: 0;
+  pointer-events: none;
+}
+label.toc-toggle-btn { margin: 0; }
+#toc-toggle:checked + .toc-toggle-btn { background: var(--subtle); border-color: var(--line-strong); color: var(--ink); }
+#toc-toggle:not(:checked) + .toc-toggle-btn { color: var(--muted); background: var(--paper); }
+#toc-toggle:focus-visible + .toc-toggle-btn { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.width-pick {
+  display: inline-flex; align-items: center; padding: 2px; height: 30px;
+  background: var(--subtle); border: 1px solid var(--line); border-radius: 8px; gap: 1px;
+}
+.width-pick input {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; padding: 0;
+}
+.width-pick label {
+  margin: 0; height: 24px; padding: 0 8px; border-radius: 6px;
+  font-size: 0.76rem; font-weight: 540; line-height: 24px;
+  color: var(--muted); cursor: pointer; transition: 120ms ease;
+}
+.width-pick label:hover { color: var(--ink); }
+html[data-width="s"] .width-pick label[for="width-s"],
+html[data-width="m"] .width-pick label[for="width-m"],
+html[data-width="l"] .width-pick label[for="width-l"],
+html:not([data-width]) .width-pick input:checked + label {
+  background: var(--paper); color: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.width-pick input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* Overflow menu (Code theme, Print, Delete with confirmation) */
+.more-wrap { position: relative; }
+.more-menu {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 50; width: 224px;
+  background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md); padding: 6px;
+}
+.more-menu[hidden] { display: none; }
+.more-label {
+  font-size: 0.7rem; font-weight: 650; text-transform: uppercase; letter-spacing: 0.06em;
+  color: var(--muted); padding: 6px 8px 4px; display: block; margin: 0;
+}
+.more-menu select {
+  width: calc(100% - 12px); margin: 2px 6px 6px; height: 30px; padding: 0 8px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink);
+  font: inherit; font-size: 0.8rem;
+}
+.more-item {
+  width: 100%; text-align: left; border: 0; background: transparent; color: var(--ink-2);
+  padding: 7px 8px; border-radius: 6px; font-size: 0.82rem;
+  display: flex; justify-content: space-between; align-items: center;
+}
+.more-item:hover { background: var(--subtle); color: var(--ink); }
+.more-item.danger { color: var(--danger); }
+.more-item.danger:hover { background: var(--danger-soft); }
+.more-div { height: 1px; background: var(--line); margin: 5px 0; }
+.more-menu form { margin: 0; }
+
+/* Article paper sheet */
 article.doc {
   /* The card is the measure, so headings, prose, code, and tables share
      one left edge. Narrow is 40rem, about 70 characters at 16px. */
   background: var(--paper);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 28px 32px 40px;
+  border-radius: var(--radius-lg);
+  padding: 36px 44px 48px;
+  box-shadow: var(--shadow-sm);
   font-family: var(--prose);
   font-size: 1rem; line-height: 1.65;
   max-width: var(--page);
   min-width: 0;
 }
 article.doc h1, article.doc h2, article.doc h3, article.doc h4 {
-  line-height: 1.3; font-weight: 640; letter-spacing: -0.02em; scroll-margin-top: 18px;
+  line-height: 1.28; font-weight: 660; letter-spacing: -0.02em; scroll-margin-top: 72px;
 }
 /* Tone marks sit above the cap height; the English line-heights clip them. */
 html[data-font="vie"] article.doc { line-height: 1.75; }
 html[data-font="vie"] article.doc :is(h1, h2, h3, h4),
 html[data-font="vie"] .doc-head h2 { line-height: 1.4; letter-spacing: 0; }
-article.doc h1 { font-size: 1.65rem; margin: 0 0 0.55em; }
+article.doc h1 { font-size: 1.7rem; margin: 0 0 0.55em; }
 article.doc h2 { font-size: 1.28rem; margin: 1.7em 0 0.45em; }
 article.doc h3 { font-size: 1.1rem; margin: 1.45em 0 0.35em; }
 article.doc h4 { font-size: 1.02rem; margin: 1.25em 0 0.3em; letter-spacing: -0.01em; }
@@ -173,46 +489,72 @@ article.doc a {
   color: var(--link); text-underline-offset: 0.15em; text-decoration-thickness: 1px;
   overflow-wrap: break-word;
 }
-article.doc hr { border: 0; border-top: 1px solid var(--line); margin: 2.6em 0; }
-article.doc pre, article.doc code, pre.plain, .code-meta { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.88rem; }
+article.doc hr { border: 0; border-top: 1px solid var(--line); margin: 2.4em 0; }
+article.doc pre, article.doc code, pre.plain, .code-meta { font-family: var(--mono); font-size: 0.86rem; }
 article.doc :not(pre) > code {
-  background: var(--chip); border-radius: 5px; padding: 0.12em 0.38em; font-size: 0.86em;
+  background: var(--subtle); border-radius: 5px; padding: 0.12em 0.38em; font-size: 0.85em;
   overflow-wrap: anywhere; word-break: break-word; white-space: pre-wrap;
 }
 article.doc pre, pre.plain {
-  background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-md);
   padding: 12px 14px; overflow: auto; -webkit-overflow-scrolling: touch;
   max-width: 100%;
 }
 article.doc .code-block {
-  margin: 1.6em 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
+  margin: 1.5em 0; border: 1px solid var(--line); border-radius: var(--radius-md); overflow: hidden;
+  background: var(--bg);
 }
 article.doc .code-meta {
   display: flex; justify-content: space-between; align-items: center;
-  padding: 6px 12px; background: var(--chip); color: var(--muted); font-size: 0.75rem;
-  letter-spacing: 0.04em; text-transform: uppercase;
+  padding: 6px 12px; border-bottom: 1px solid var(--line); background: transparent;
+  color: var(--muted); font-size: 0.72rem; letter-spacing: 0.04em; text-transform: uppercase;
 }
 article.doc .code-block pre.syn-code {
   margin: 0; border: 0; border-radius: 0; padding: 14px 16px; overflow: auto;
-  font-size: 0.86rem; line-height: 1.55;
+  font-size: 0.85rem; line-height: 1.55;
 }
 article.doc .code-block pre.syn-code code { font: inherit; background: none; padding: 0; }
 article.doc .copy-btn {
-  float: right; margin: 8px 8px 0 0; border: 1px solid var(--line); background: var(--paper);
-  color: var(--muted); border-radius: 6px; padding: 3px 8px; font-size: 0.72rem; cursor: pointer;
+  border: 1px solid var(--line); background: var(--paper); color: var(--muted);
+  border-radius: 5px; padding: 2px 8px; font-size: 0.72rem; cursor: pointer;
+  text-transform: none; letter-spacing: 0;
 }
+article.doc .copy-btn:hover { color: var(--ink); border-color: var(--line-strong); }
 article.doc .mermaid-wrap {
-  margin: 1.6em 0; padding: 0; border: 1px solid var(--line); border-radius: 10px;
-  background: var(--bg); overflow: hidden; text-align: center;
-  max-width: 100%;
+  margin: 1.6em 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-md);
+  background: var(--bg); overflow: hidden; text-align: center; max-width: 100%;
 }
 article.doc .mermaid-wrap svg { max-width: 100%; height: auto; }
 article.doc pre.mermaid {
-  background: transparent; border: 0; padding: 16px; margin: 0; overflow: visible;
-  text-align: left;
+  background: transparent; border: 0; padding: 16px; margin: 0; overflow: visible; text-align: left;
 }
 article.doc img, article.doc video, article.doc audio, article.doc svg { max-width: 100%; height: auto; border-radius: 8px; }
 article.doc img { cursor: zoom-in; }
+article.doc figure { margin: 1.5em 0; }
+article.doc figcaption { font-size: 0.84rem; color: var(--muted); margin-top: 8px; line-height: 1.45; }
+.img-wrap { position: relative; display: inline-block; max-width: 100%; line-height: 0; }
+.img-wrap img { display: block; }
+.img-comment-btn {
+  position: absolute; top: 10px; right: 10px; z-index: 4;
+  border: 1px solid var(--line); background: color-mix(in srgb, var(--paper) 92%, transparent);
+  backdrop-filter: blur(6px); color: var(--ink); border-radius: 999px;
+  padding: 4px 10px; font: 550 0.74rem/1.3 var(--sans); box-shadow: var(--shadow-sm);
+  opacity: 0; transition: opacity 140ms ease, border-color 140ms ease;
+}
+.img-wrap:hover .img-comment-btn,
+.img-wrap:focus-within .img-comment-btn,
+.img-comment-btn:focus-visible { opacity: 1; }
+.img-comment-btn:hover { border-color: var(--accent); color: var(--accent); }
+html[data-comments="off"] .img-comment-btn,
+html[data-comments="off"] .mermaid-btn[data-act="comment"] { display: none; }
+.img-zoom-actions {
+  position: fixed; z-index: 92; top: 16px; right: 16px; display: flex; gap: 8px;
+}
+.img-zoom-close {
+  border: 1px solid var(--line); background: var(--paper); color: var(--ink);
+  border-radius: 8px; padding: 6px 12px; cursor: pointer;
+  font: inherit; font-size: 0.85rem;
+}
 .img-backdrop {
   position: fixed; inset: 0; z-index: 90;
   background: color-mix(in srgb, var(--ink) 55%, transparent);
@@ -227,17 +569,11 @@ article.doc img { cursor: zoom-in; }
   box-shadow: 0 12px 40px color-mix(in srgb, var(--ink) 28%, transparent);
 }
 .img-stage img.is-zoomed { max-width: none; cursor: zoom-out; }
-.img-zoom-close {
-  position: fixed; z-index: 92; top: 16px; right: 16px;
-  border: 1px solid var(--line); background: var(--paper); color: var(--ink);
-  border-radius: 8px; padding: 6px 12px; cursor: pointer;
-  font: inherit; font-size: 0.85rem;
-}
 body.has-img-overlay { overflow: hidden; }
 article.doc audio { width: 100%; }
 .mermaid-toolbar {
   display: flex; justify-content: flex-end; align-items: center; gap: 4px; flex-wrap: wrap;
-  padding: 6px 8px; border-bottom: 1px solid var(--line); background: var(--chip);
+  padding: 6px 8px; border-bottom: 1px solid var(--line); background: var(--subtle);
   font-family: var(--sans);
 }
 .mermaid-toolbar .mermaid-zoom-label {
@@ -275,24 +611,24 @@ article.doc audio { width: 100%; }
 body.has-mermaid-overlay { overflow: hidden; }
 .table-wrap {
   width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch;
-  overscroll-behavior-x: contain; margin: 1.15em 0;
-  border: 0; border-radius: 0; background: transparent;
+  overscroll-behavior-x: contain; margin: 1.25em 0;
 }
 article.doc table {
   border-collapse: collapse; width: 100%; margin: 0;
-  font-size: 0.94rem; line-height: 1.5; font-family: var(--prose);
+  font-size: 0.92rem; line-height: 1.5; font-family: var(--prose);
 }
 article.doc th, article.doc td {
-  border: 0; border-bottom: 1px solid var(--line); padding: 8px 16px 8px 0;
+  border: 0; border-bottom: 1px solid var(--line); padding: 9px 14px 9px 0;
   vertical-align: top; overflow-wrap: break-word;
 }
 article.doc th:last-child, article.doc td:last-child { padding-right: 0; }
 article.doc th {
-  background: transparent; text-align: left; font-weight: 640; color: var(--muted);
-  font-size: 0.78rem; letter-spacing: 0.01em;
+  background: transparent; text-align: left; font-weight: 650; color: var(--muted);
+  font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.04em;
+  border-bottom: 1px solid var(--line-strong);
 }
 article.doc blockquote {
-  margin: 1.15em 0; padding: 0.1em 0 0.1em 0.9em; border-left: 3px solid var(--line);
+  margin: 1.2em 0; padding: 0.15em 0 0.15em 0.95em; border-left: 3px solid var(--line-strong);
   color: var(--muted); min-width: 0; overflow-wrap: break-word;
 }
 article.doc blockquote.markdown-alert-note,
@@ -300,139 +636,256 @@ article.doc blockquote.markdown-alert-tip,
 article.doc blockquote.markdown-alert-important,
 article.doc blockquote.markdown-alert-warning,
 article.doc blockquote.markdown-alert-caution {
-  border-radius: 0 8px 8px 0; padding: 0.6em 1em; color: var(--ink);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0; padding: 0.65em 1em; color: var(--ink);
 }
-article.doc blockquote.markdown-alert-note { border-left-color: #3b82f6; background: color-mix(in srgb, #3b82f6 10%, var(--paper)); }
-article.doc blockquote.markdown-alert-tip { border-left-color: #16a34a; background: color-mix(in srgb, #16a34a 10%, var(--paper)); }
-article.doc blockquote.markdown-alert-important { border-left-color: #8b5cf6; background: color-mix(in srgb, #8b5cf6 10%, var(--paper)); }
-article.doc blockquote.markdown-alert-warning { border-left-color: #d97706; background: color-mix(in srgb, #d97706 12%, var(--paper)); }
-article.doc blockquote.markdown-alert-caution { border-left-color: #dc2626; background: color-mix(in srgb, #dc2626 10%, var(--paper)); }
+article.doc blockquote.markdown-alert-note { border-left-color: #3b82f6; background: color-mix(in srgb, #3b82f6 9%, var(--paper)); }
+article.doc blockquote.markdown-alert-tip { border-left-color: #16a34a; background: color-mix(in srgb, #16a34a 9%, var(--paper)); }
+article.doc blockquote.markdown-alert-important { border-left-color: #8b5cf6; background: color-mix(in srgb, #8b5cf6 9%, var(--paper)); }
+article.doc blockquote.markdown-alert-warning { border-left-color: #d97706; background: color-mix(in srgb, #d97706 11%, var(--paper)); }
+article.doc blockquote.markdown-alert-caution { border-left-color: #dc2626; background: color-mix(in srgb, #dc2626 9%, var(--paper)); }
 article.doc ul.contains-task-list { list-style: none; padding-left: 0.4em; }
 article.doc input[type=checkbox] { margin-right: 0.45em; }
 article.doc kbd {
-  font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.8em;
+  font-family: var(--mono); font-size: 0.78em;
   border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px;
-  padding: 0.05em 0.4em; background: var(--chip);
+  padding: 0.05em 0.4em; background: var(--subtle);
 }
 article.doc dt { font-weight: 650; margin-top: 0.8em; }
 article.doc dd { margin-left: 1.2em; color: var(--muted); }
-article.doc .footnotes { margin-top: 2.2em; padding-top: 0.8em; border-top: 1px solid var(--line); font-size: 0.92em; color: var(--muted); }
+article.doc .footnotes { margin-top: 2.2em; padding-top: 0.8em; border-top: 1px solid var(--line); font-size: 0.9em; color: var(--muted); }
 article.doc > :first-child { margin-top: 0; }
-.doc-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; align-items: start; }
-.doc-layout > nav.toc {
-  background: var(--paper); border: 1px solid var(--line); border-radius: 12px;
-  padding: 10px 14px 14px; font-family: var(--sans); font-size: 0.86rem;
+
+/* Balanced 3-column layout with borderless floating TOC & editorial comment rail */
+.doc-layout {
+  display: grid; grid-template-columns: minmax(0, var(--page));
+  justify-content: center; gap: 26px; align-items: start;
 }
-.doc-layout > nav.toc summary { cursor: pointer; color: var(--muted); font-weight: 650; letter-spacing: 0.02em; }
-.doc-layout > nav.toc ol { list-style: none; padding: 8px 0 0; margin: 0; }
+.doc-layout > nav.toc {
+  font-family: var(--sans); font-size: 0.82rem; padding: 4px 0;
+}
+.doc-layout > nav.toc summary {
+  cursor: pointer; list-style: none; color: var(--muted);
+  font-size: 0.7rem; font-weight: 660; text-transform: uppercase; letter-spacing: 0.08em;
+  margin-bottom: 10px;
+}
+.doc-layout > nav.toc summary::-webkit-details-marker { display: none; }
+.doc-layout > nav.toc ol {
+  list-style: none; padding: 0; margin: 0; border-left: 1px solid var(--line);
+}
 .doc-layout > nav.toc li { margin: 0; }
 .doc-layout > nav.toc a {
-  display: block; color: var(--muted); text-decoration: none; padding: 4px 0;
-  border-left: 2px solid transparent; padding-left: 8px;
+  display: block; color: var(--muted); text-decoration: none;
+  padding: 5px 8px 5px 12px; border-left: 2px solid transparent; margin-left: -1px;
+  line-height: 1.35; transition: 120ms ease;
 }
-.doc-layout > nav.toc a:hover, .doc-layout > nav.toc a.active { color: var(--ink); border-left-color: var(--accent); }
-.doc-layout > nav.toc li.l3 a { padding-left: 18px; }
-.doc-layout > nav.toc li.l4 a, .doc-layout > nav.toc li.l5 a, .doc-layout > nav.toc li.l6 a { padding-left: 28px; }
+.doc-layout > nav.toc a:hover { color: var(--ink); }
+.doc-layout > nav.toc a.active { color: var(--ink); font-weight: 560; border-left-color: var(--accent); }
+.doc-layout > nav.toc li.l3 a { padding-left: 20px; font-size: 0.79rem; }
+.doc-layout > nav.toc li.l4 a, .doc-layout > nav.toc li.l5 a, .doc-layout > nav.toc li.l6 a { padding-left: 28px; font-size: 0.77rem; }
+
 @media (min-width: 960px) {
-  .doc-layout.has-toc { grid-template-columns: 220px minmax(0, var(--page)); }
+  .doc-layout.has-toc { grid-template-columns: 200px minmax(0, var(--page)); }
+  .doc-head:has(+ .doc-layout.has-toc) { max-width: calc(200px + var(--page) + 26px); }
   html[data-width="l"] .doc-layout.has-toc,
   html:not([data-width]):has(#width-l:checked) .doc-layout.has-toc {
-    grid-template-columns: 220px minmax(0, 1fr);
+    grid-template-columns: 200px minmax(0, 1fr);
   }
-  body.doc-page:has(.doc-layout.has-toc) header.app,
-  body.doc-page:has(.doc-layout.has-toc) footer.app,
-  body.doc-page:has(.doc-layout.has-toc) main {
-    width: min(calc(var(--page) + 242px), calc(100% - 32px));
-  }
-  .doc-layout > nav.toc { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; }
+  html[data-width="l"] .doc-head,
+  html:not([data-width]):has(#width-l:checked) .doc-head { max-width: 100%; }
+  .doc-layout > nav.toc { position: sticky; top: 76px; max-height: calc(100vh - 96px); overflow: auto; }
   .doc-layout > nav.toc summary { pointer-events: none; }
 }
 .doc-layout.has-toc article.doc nav.toc,
 .doc-layout.has-toc article.doc .toc { display: none; }
-.toc-check {
-  position: absolute; width: 1px; height: 1px; overflow: hidden;
-  clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; padding: 0;
-  pointer-events: none;
-}
-label.toc-toggle-btn { display: inline-block; margin: 0; font-size: inherit; color: inherit; }
-#toc-toggle:not(:checked) + .toc-toggle-btn { color: var(--muted); }
-#toc-toggle:focus-visible + .toc-toggle-btn { outline: 2px solid var(--accent); outline-offset: 2px; }
+
 html[data-toc="off"] .doc-layout > nav.toc,
 .doc-head:has(#toc-toggle:not(:checked)) + .doc-layout > nav.toc { display: none; }
 html[data-toc="off"] .doc-layout.has-toc,
-.doc-head:has(#toc-toggle:not(:checked)) + .doc-layout.has-toc { grid-template-columns: minmax(0, 1fr); }
-.doc-head { margin-bottom: 16px; }
-.doc-head h2 { margin: 4px 0; font-size: 1.2rem; font-weight: 640; letter-spacing: -0.02em; }
-.doc-head:has(#toc-toggle:not(:checked)),
-html[data-toc="off"] .doc-head { max-width: var(--page); }
-.width-pick {
-  display: inline-flex; align-items: stretch;
-  border: 1px solid var(--line); border-radius: 8px; overflow: hidden;
+.doc-head:has(#toc-toggle:not(:checked)) + .doc-layout.has-toc { grid-template-columns: minmax(0, var(--page)); }
+html[data-toc="off"][data-width="l"] .doc-layout.has-toc,
+html[data-width="l"] .doc-head:has(#toc-toggle:not(:checked)) + .doc-layout.has-toc {
+  grid-template-columns: minmax(0, 1fr);
 }
-.width-pick input {
-  position: absolute; width: 1px; height: 1px; overflow: hidden;
-  clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; padding: 0;
+html[data-toc="off"] .doc-head,
+.doc-head:has(#toc-toggle:not(:checked)) { max-width: var(--page); }
+
+/* Editorial comments */
+html[data-comments="off"] .comment-rail,
+html[data-comments="off"] .comment-compose,
+html[data-comments="off"] .comment-popover,
+html[data-comments="off"] .comment-hint,
+html[data-comments="off"] .comment-lost { display: none !important; }
+html[data-comments="off"] mark.gist-comment { background: transparent; box-shadow: none; }
+mark.gist-comment {
+  background: var(--accent-mark); color: inherit; border-radius: 3px; padding: 1px 2px;
+  cursor: pointer; transition: background 140ms ease;
 }
-.width-pick label {
-  margin: 0; padding: 9px 12px; font-size: inherit; line-height: 1.5;
-  color: var(--muted); cursor: pointer; border-left: 1px solid var(--line);
+mark.gist-comment:hover, mark.gist-comment.is-active { background: var(--accent-mark-active); }
+.g-block.has-comment-changed { box-shadow: inset 3px 0 0 var(--accent); padding-left: 10px; }
+.g-block.has-comment-media img,
+.g-block.has-comment-media.mermaid-wrap {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent);
+  transition: box-shadow 140ms ease;
 }
-.width-pick label:first-of-type { border-left: 0; }
-html[data-width="s"] .width-pick label[for="width-s"],
-html[data-width="m"] .width-pick label[for="width-m"],
-html[data-width="l"] .width-pick label[for="width-l"],
-html:not([data-width]) .width-pick input:checked + label {
-  background: var(--ink); color: var(--bg);
+.g-block.has-comment-media.is-active img,
+.g-block.has-comment-media.mermaid-wrap.is-active {
+  box-shadow: 0 0 0 2.5px var(--accent);
 }
-.width-pick input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: -2px; }
-.meta-line { font-size: 0.88rem; color: var(--muted); margin: 0 0 12px; }
-.actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.pager { display: flex; justify-content: space-between; gap: 12px; margin: 22px 0 0; font-size: 0.9rem; }
+html[data-comments="off"] .g-block.has-comment-media img,
+html[data-comments="off"] .g-block.has-comment-media.mermaid-wrap { box-shadow: none; }
+
+.comment-rail { position: relative; min-width: 0; }
+.comment-rail-cards { position: relative; }
+.comment-rail-tools {
+  display: flex; align-items: center; justify-content: space-between;
+  margin: 0 0 10px; padding: 0 2px;
+}
+.comment-rail-title {
+  font-size: 0.7rem; font-weight: 660; text-transform: uppercase; letter-spacing: 0.08em;
+  color: var(--muted);
+}
+.comment-rail-tools button {
+  background: transparent; color: var(--muted); border: 0; padding: 2px 4px;
+  font-size: 0.75rem;
+}
+.comment-rail-tools button:hover { color: var(--ink); }
+
+.comment-card, .comment-compose, .comment-hint, .comment-popover {
+  font-family: var(--sans); font-size: 0.82rem; line-height: 1.45;
+  background: var(--paper); color: var(--ink);
+  border: 1px solid var(--line); border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+}
+.comment-card {
+  position: absolute; left: 0; right: 0; padding: 11px 12px;
+  border-left: 2.5px solid var(--accent); transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.comment-card:hover, .comment-card.is-active {
+  border-color: var(--line-strong); border-left-color: var(--accent);
+  box-shadow: var(--shadow-md);
+}
+.comment-card.is-resolved { opacity: 0.65; border-left-color: var(--muted); }
+.comment-card header, .comment-compose header {
+  display: flex; justify-content: space-between; gap: 6px; align-items: center;
+  color: var(--muted); font-size: 0.72rem; margin-bottom: 6px;
+}
+.comment-head-actions {
+  display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0;
+}
+.comment-head-actions button {
+  border: 0; background: transparent; color: var(--muted);
+  font-size: 0.72rem; font-weight: 560; padding: 2px 6px; border-radius: 5px;
+  line-height: 1.3; transition: 120ms ease;
+}
+.comment-head-actions button:hover { background: var(--subtle); color: var(--ink); }
+.comment-head-actions button.danger:hover { color: var(--danger); background: var(--danger-soft); }
+.comment-card blockquote, .comment-compose blockquote {
+  margin: 0 0 8px; padding: 0 0 0 8px; border-left: 2px solid var(--line);
+  color: var(--muted); font-size: 0.76rem;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.comment-note { margin: 0 0 8px; }
+.comment-note .who-row {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 6px;
+  margin-bottom: 2px;
+}
+.comment-note .who { color: var(--ink); font-size: 0.74rem; font-weight: 650; }
+.comment-note .at { color: var(--muted); font-size: 0.7rem; font-variant-numeric: tabular-nums; }
+.comment-note .note-body { color: var(--ink-2); white-space: pre-wrap; overflow-wrap: break-word; }
+
+.comment-reply-trigger {
+  width: 100%; text-align: left; border: 1px solid var(--line); background: var(--bg);
+  color: var(--muted); border-radius: 6px; padding: 5px 8px; font-size: 0.78rem;
+  margin-top: 2px; transition: 120ms ease;
+}
+.comment-reply-trigger:hover { border-color: var(--line-strong); color: var(--ink); }
+.comment-card textarea, .comment-compose textarea {
+  width: 100%; min-height: 58px; resize: vertical; padding: 7px 8px;
+  border: 1px solid var(--line-strong); border-radius: 6px; background: var(--bg);
+  color: var(--ink); font: inherit; font-size: 0.8rem;
+}
+.comment-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.comment-actions button {
+  border: 0; background: transparent; color: var(--muted); font-size: 0.74rem; font-weight: 560;
+  padding: 4px 8px; border-radius: 5px;
+}
+.comment-actions button:hover { background: var(--subtle); color: var(--ink); }
+.comment-actions button.primary { background: var(--ink); color: var(--bg); }
+.comment-actions button.primary:hover { opacity: 0.9; background: var(--ink); color: var(--bg); }
+.comment-actions button.danger:hover { color: var(--danger); background: var(--danger-soft); }
+
+.comment-changed { color: var(--accent); font-size: 0.74rem; margin: 0 0 6px; }
+.comment-compose, .comment-popover {
+  position: fixed; z-index: 50; width: min(320px, calc(100vw - 24px)); padding: 12px;
+  box-shadow: var(--shadow-md);
+}
+.comment-popover .comment-card {
+  position: static; border: 0; border-left: 2.5px solid var(--accent);
+  border-radius: 0; box-shadow: none; padding: 0 0 0 10px; background: transparent;
+}
+.comment-popover .comment-card:hover { box-shadow: none; }
+.comment-popover .comment-card.is-resolved { border-left-color: var(--muted); }
+.comment-hint {
+  position: fixed; z-index: 50; padding: 5px 12px; cursor: pointer;
+  border-radius: 999px; font-size: 0.78rem; font-weight: 580;
+  background: var(--ink); color: var(--bg); border-color: var(--ink); box-shadow: var(--shadow-md);
+}
+.comment-lost { margin: 4px 0 0; }
+.comment-lost .comment-card { position: static; margin: 0 0 8px; }
+
+@media (min-width: 1120px) {
+  html[data-comments="on"]:not([data-width="l"]) .doc-layout:has(#comment-rail:not([hidden])) {
+    grid-template-columns: minmax(0, var(--page)) 264px;
+  }
+  html[data-comments="on"]:not([data-width="l"]) body.doc-page:has(#comment-rail:not([hidden])) .doc-head {
+    max-width: calc(var(--page) + 264px + 26px);
+  }
+  html[data-comments="on"]:not([data-width="l"]) .doc-layout.has-toc:has(#comment-rail:not([hidden])) {
+    grid-template-columns: 200px minmax(0, var(--page)) 264px;
+  }
+  html[data-comments="on"]:not([data-width="l"]) body.doc-page:has(.doc-layout.has-toc):has(#comment-rail:not([hidden])) .doc-head {
+    max-width: calc(200px + var(--page) + 264px + 52px);
+  }
+  html[data-comments="on"][data-toc="off"]:not([data-width="l"]) .doc-layout.has-toc:has(#comment-rail:not([hidden])),
+  html[data-comments="on"]:not([data-width="l"]) .doc-head:has(#toc-toggle:not(:checked)) + .doc-layout.has-toc:has(#comment-rail:not([hidden])) {
+    grid-template-columns: minmax(0, var(--page)) 264px;
+  }
+  html[data-comments="on"][data-toc="off"]:not([data-width="l"]) body.doc-page:has(.doc-layout.has-toc):has(#comment-rail:not([hidden])) .doc-head,
+  html[data-comments="on"]:not([data-width="l"]) body.doc-page:has(#toc-toggle:not(:checked)):has(#comment-rail:not([hidden])) .doc-head {
+    max-width: calc(var(--page) + 264px + 26px);
+  }
+}
+
+.pager {
+  max-width: var(--page); margin: 24px auto 48px;
+  display: flex; justify-content: space-between; gap: 12px; font-size: 0.84rem;
+}
+.pager a { color: var(--muted); text-decoration: none; }
+.pager a:hover { color: var(--ink); }
 .pager .spacer { flex: 1; }
-embed.pdf, iframe.pdf { width: 100%; height: 80vh; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
-img.preview { max-width: 100%; border-radius: 12px; border: 1px solid var(--line); }
-footer.app { color: var(--muted); font-size: 0.8rem; padding: 36px 0 48px; }
-.empty { padding: 36px 16px; color: var(--muted); text-align: center; }
-code.inline { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.86em; }
-.projects { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
-.projects a {
-  text-decoration: none; color: var(--ink); background: var(--chip);
-  border-radius: 999px; padding: 4px 10px; font-size: 0.8rem;
-}
-.projects a.on { background: var(--accent); color: #fffdf8; }
-.project-block { margin: 0 0 22px; }
-.project-head {
-  display: flex; align-items: baseline; justify-content: space-between;
-  padding: 4px 8px 8px;
-}
-.project-head h2 { margin: 0; font-size: 1.05rem; font-weight: 650; }
-.project-head h2 a { color: inherit; text-decoration: none; }
-.project-head h2 a:hover { color: var(--accent); }
-.project-head .n { color: var(--muted); font-size: 0.82rem; }
-label.theme-pick { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: 0.85rem; }
-label.theme-pick select {
-  width: auto; padding: 6px 8px; border: 1px solid var(--line);
-  border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit;
-}
+embed.pdf, iframe.pdf { width: 100%; height: 80vh; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--paper); }
+img.preview { max-width: 100%; border-radius: var(--radius-lg); border: 1px solid var(--line); }
+.empty { padding: 40px 16px; color: var(--muted); text-align: center; }
+code.inline { font-family: var(--mono); font-size: 0.84em; background: var(--subtle); padding: 0.1em 0.35em; border-radius: 5px; }
+
 @media print {
   html, body {
     background: var(--paper); color: var(--ink);
     -webkit-print-color-adjust: exact; print-color-adjust: exact;
   }
   header.app, footer.app, .actions, .pager, .copy-btn, .mermaid-toolbar, .mermaid-backdrop,
-  .img-backdrop, .img-stage, .img-zoom-close,
-  label.scheme-pick, label.theme-pick, .doc-head > a, nav.toc {
+  .img-backdrop, .img-stage, .img-zoom-close, .img-zoom-actions, .img-comment-btn,
+  .comment-rail, .comment-compose, .comment-hint, .comment-popover, .comment-lost,
+  nav.toc {
     display: none !important;
   }
-  header.app, footer.app, main,
-  body.doc-page header.app, body.doc-page footer.app, body.doc-page main {
-    width: auto; margin: 0;
-  }
+  main, body.doc-page main { width: auto; margin: 0; }
   .doc-layout, .doc-layout.has-toc { display: block; }
-  .doc-head { margin: 0 0 10px; max-width: none; }
+  .doc-head { margin: 0 0 10px; max-width: none !important; }
   .doc-head h2 { font-size: 1.35rem; margin: 0 0 4px; }
   article.doc {
-    border: 0; border-radius: 0; padding: 0; background: transparent; max-width: none;
+    border: 0; border-radius: 0; padding: 0; background: transparent;
+    max-width: none; box-shadow: none;
   }
   article.doc > * { max-width: none; }
   article.doc pre, pre.plain, article.doc .code-block pre.syn-code {
@@ -440,9 +893,7 @@ label.theme-pick select {
   }
   .table-wrap { overflow: visible; border: 0; }
   article.doc .code-block, article.doc .mermaid-wrap, article.doc img,
-  article.doc table, img.preview {
-    break-inside: avoid;
-  }
+  article.doc table, img.preview { break-inside: avoid; }
   .mermaid-viewport { max-height: none; overflow: visible; padding: 0; cursor: default; }
   article.doc .mermaid-wrap, .mermaid-wrap.is-expanded {
     position: static; inset: auto; box-shadow: none; overflow: visible;
@@ -452,32 +903,25 @@ label.theme-pick select {
   @page { margin: 14mm; }
 }
 @media (max-width: 720px) {
-  header.app, footer.app, main,
-  body.doc-page header.app, body.doc-page footer.app, body.doc-page main {
-    width: calc(100% - 16px);
-  }
-  header.app { padding: 16px 0 12px; gap: 10px; flex-wrap: wrap; }
-  header.app nav { gap: 12px; }
-  header.app .header-end { gap: 12px; }
-  article.doc { padding: 20px 16px 28px; font-size: 1rem; border-radius: 10px; }
-  article.doc h1 { font-size: 1.4rem; }
+  .topbar-inner { padding: 8px 14px; gap: 10px; }
+  main, body.doc-page main, footer.app { width: calc(100% - 16px); }
+  article.doc { padding: 22px 18px 30px; font-size: 1rem; border-radius: var(--radius-md); }
+  article.doc h1 { font-size: 1.42rem; }
   article.doc h2 { font-size: 1.18rem; }
   article.doc h3 { font-size: 1.05rem; }
-  article.doc th, article.doc td { padding: 7px 10px 7px 0; font-size: 0.9rem; }
-  .doc-head h2 { font-size: 1.12rem; overflow-wrap: anywhere; }
-  .meta-line { overflow-wrap: anywhere; }
-  .toolbar form { min-width: 0; width: 100%; }
-  ul.docs a.row-link { grid-template-columns: 44px 1fr; }
-  .when { grid-column: 2; white-space: normal; }
+  article.doc th, article.doc td { padding: 7px 10px 7px 0; font-size: 0.88rem; }
+  .field-grid { grid-template-columns: 1fr; }
+  .search-row { flex-direction: column; align-items: stretch; }
+  .row-quick { display: none; }
+  .row-end { padding-right: 12px; }
+  .crumb { display: none; }
   .pager { flex-wrap: wrap; }
-  label.theme-pick { width: 100%; }
-  label.theme-pick select { flex: 1; min-width: 0; }
   .mermaid-wrap.is-expanded { inset: 8px; border-radius: 10px; }
 }
 "#;
 
 fn shell(title: &str, signed_in: bool, body: &str) -> String {
-    shell_ex(title, signed_in, body, "", "", "")
+    shell_ex(title, signed_in, body, "", "", "", "")
 }
 
 fn shell_ex(
@@ -487,13 +931,15 @@ fn shell_ex(
     body_class: &str,
     extra_css: &str,
     extra_head: &str,
+    crumb: &str,
 ) -> String {
     let nav = if signed_in {
-        r#"<nav>
-    <a href="/">inbox</a>
-    <a href="/new">drop</a>
-    <a href="/logout">logout</a>
-  </nav>"#
+        r#"<span class="nav-sep" aria-hidden="true"></span>
+    <nav aria-label="Primary">
+      <a class="nav-btn" href="/">Inbox</a>
+      <a class="nav-btn primary" href="/new">+ Drop</a>
+      <form method="post" action="/logout"><button type="submit" class="nav-btn quiet">Sign out</button></form>
+    </nav>"#
     } else {
         ""
     };
@@ -518,22 +964,23 @@ fn shell_ex(
 </head>
 <body{body_attr}>
 <header class="app">
-  <h1><a href="/">gist</a></h1>
-  <div class="header-end">
-    <label class="scheme-pick">
-      <select id="font-face" aria-label="Reading font">
-        <option value="eng">English</option>
-        <option value="vie">Tiếng Việt</option>
-      </select>
-    </label>
-    <label class="scheme-pick">
-      <select id="color-scheme" aria-label="Color scheme">
-        <option value="auto">Auto</option>
-        <option value="light">Light</option>
-        <option value="dark">Dark</option>
-      </select>
-    </label>
-    {nav}
+  <div class="topbar-inner">
+    <div class="brand-group">
+      <h1><a class="brand" href="/"><span class="brand-dot" aria-hidden="true"></span>gist</a></h1>
+      {crumb}
+    </div>
+    <div class="header-end">
+      <div class="seg" id="font-face" role="group" aria-label="Reading font">
+        <button type="button" data-font-val="eng" title="English" aria-pressed="true">EN</button>
+        <button type="button" data-font-val="vie" title="Tiếng Việt" aria-pressed="false">VI</button>
+      </div>
+      <div class="seg" id="color-scheme" role="group" aria-label="Color scheme">
+        <button type="button" data-theme-val="auto" title="Match system" aria-pressed="true">Auto</button>
+        <button type="button" data-theme-val="light" title="Light" aria-pressed="false">☀</button>
+        <button type="button" data-theme-val="dark" title="Dark" aria-pressed="false">☾</button>
+      </div>
+      {nav}
+    </div>
   </div>
 </header>
 <main>
@@ -548,6 +995,7 @@ fn shell_ex(
         extra_css = extra_css,
         extra_head = extra_head,
         theme_rev = theme_rev,
+        crumb = crumb,
         nav = nav,
         body_attr = body_attr,
         body = body
@@ -556,7 +1004,7 @@ fn shell_ex(
 
 pub fn login(error: Option<&str>, next: Option<&str>) -> String {
     let err = error
-        .map(|e| format!("<p class=\"error\" role=\"alert\">{e}</p>"))
+        .map(|e| format!("<p class=\"error\" role=\"alert\">{}</p>", esc(e)))
         .unwrap_or_default();
     let next_field = next
         .map(str::trim)
@@ -569,104 +1017,176 @@ pub fn login(error: Option<&str>, next: Option<&str>) -> String {
         &format!(
             r#"
 <div class="login-wrap">
-<h2>Sign in</h2>
-<p class="muted">This inbox is private. Use the same token agents use to write.</p>
-<div class="card pad">
-<form method="post" action="/login" autocomplete="on">
-  {next_field}
-  {err}
-  <label for="username">Username</label>
-  <input id="username" name="username" type="text" value="gist" autocomplete="username">
-  <p></p>
-  <label for="token">Token</label>
-  <input id="token" name="token" type="password" autocomplete="current-password" autofocus required>
-  <p class="muted">The browser can save this like any other site password.</p>
-  <button type="submit">Sign in</button>
-</form>
-</div>
+  <div class="login-head">
+    <h2>Sign in</h2>
+    <p>Private inbox. Use the same token agents use to write.</p>
+  </div>
+  <div class="card pad">
+    <form method="post" action="/login" autocomplete="on" class="form-stack">
+      {next_field}
+      {err}
+      <input class="sr-only" id="username" name="username" type="text" value="gist" autocomplete="username" tabindex="-1">
+      <div class="field">
+        <label for="token">Token</label>
+        <div class="token-row">
+          <input id="token" name="token" type="password" autocomplete="current-password" placeholder="gst_…" autofocus required>
+          <button type="button" class="token-eye" id="toggle-token" aria-label="Show token">Show</button>
+        </div>
+      </div>
+      <button type="submit" class="solid" style="width:100%">Sign in</button>
+      <p class="login-hint">Your browser can save this like any other site password.</p>
+    </form>
+  </div>
 </div>
 "#
         ),
     )
 }
 
-pub fn index(
-    docs: &[Meta],
-    q: &str,
-    kind: Option<Kind>,
-    project: Option<&str>,
-    projects: &[String],
-    total: usize,
-) -> String {
-    let proj_q = project.unwrap_or("");
-    let filters = Kind::FILTERS
-        .iter()
-        .map(|k| {
-            let on = if kind == Some(*k) { " on" } else { "" };
-            format!(
-                r#"<a class="{on}" href="/?q={q}&kind={key}&project={proj}">{label}</a>"#,
-                on = on.trim(),
-                q = qenc(q),
-                key = k.filter_key(),
-                proj = qenc(proj_q),
-                label = esc(k.label()),
-            )
-        })
-        .collect::<String>();
-    let all_on = if kind.is_none() { " on" } else { "" };
+pub struct IndexView<'a> {
+    pub docs: &'a [Meta],
+    pub q: &'a str,
+    pub kind: Option<Kind>,
+    pub project: Option<&'a str>,
+    pub projects: &'a [(String, usize)],
+    pub kinds: &'a [Kind],
+    pub total: usize,
+    pub open_comments: &'a [usize],
+    pub total_open_comments: usize,
+    pub open_only: bool,
+}
 
-    let project_chips = if projects.is_empty() {
+fn index_href(q: &str, project: Option<&str>, kind: Option<Kind>, open_only: bool) -> String {
+    let mut params = Vec::new();
+    if !q.is_empty() {
+        params.push(format!("q={}", qenc(q)));
+    }
+    if let Some(p) = project {
+        if !p.is_empty() {
+            params.push(format!("project={}", qenc(p)));
+        }
+    }
+    if let Some(k) = kind {
+        params.push(format!("kind={}", k.filter_key()));
+    }
+    if open_only {
+        params.push("comments=open".into());
+    }
+    if params.is_empty() {
+        "/".into()
+    } else {
+        format!("/?{}", params.join("&"))
+    }
+}
+
+pub fn index(view: &IndexView<'_>) -> String {
+    let kind_pills = if view.kinds.len() <= 1 && view.kind.is_none() {
         String::new()
     } else {
-        let chips: String = projects
+        let all_on = if view.kind.is_none() { " on" } else { "" };
+        let filters: String = view
+            .kinds
             .iter()
-            .map(|p| {
-                let on = if project == Some(p.as_str()) {
+            .map(|k| {
+                let on = if view.kind == Some(*k) { " on" } else { "" };
+                format!(
+                    r#"<a class="{on}" href="{href}">{label}</a>"#,
+                    on = on.trim(),
+                    href = esc(&index_href(view.q, view.project, Some(*k), view.open_only)),
+                    label = esc(k.label()),
+                )
+            })
+            .collect();
+        format!(
+            r#"<nav class="kinds" aria-label="Filter by type">
+    <a class="{all_on}" href="{all_href}">All types</a>
+    {filters}
+  </nav>"#,
+            all_on = all_on.trim(),
+            all_href = esc(&index_href(view.q, view.project, None, view.open_only)),
+            filters = filters,
+        )
+    };
+
+    let project_chips = if view.projects.is_empty() {
+        String::new()
+    } else {
+        let chips: String = view
+            .projects
+            .iter()
+            .map(|(p, n)| {
+                let on = if view.project == Some(p.as_str()) {
                     " on"
                 } else {
                     ""
                 };
                 format!(
-                    r#"<a class="{on}" href="/?q={q}&project={p}{kindq}">{label}</a>"#,
+                    r#"<a class="{on}" href="{href}">{label}<span class="cnt">{n}</span></a>"#,
                     on = on.trim(),
-                    q = qenc(q),
-                    p = qenc(p),
-                    kindq = kind
-                        .map(|k| format!("&kind={}", k.filter_key()))
-                        .unwrap_or_default(),
+                    href = esc(&index_href(view.q, Some(p), view.kind, view.open_only)),
                     label = esc(p),
+                    n = n,
                 )
             })
             .collect();
-        let all_p = if project.is_none() { " on" } else { "" };
+        let all_p = if view.project.is_none() { " on" } else { "" };
         format!(
-            r#"<nav class="projects">
-  <a class="{all_p}" href="/?q={q}{kindq}">All projects</a>
-  {chips}
-</nav>"#,
+            r#"<nav class="projects" aria-label="Filter by project">
+    <a class="{all_p}" href="{all_href}">All<span class="cnt">{total}</span></a>
+    {chips}
+  </nav>"#,
             all_p = all_p.trim(),
-            q = qenc(q),
-            kindq = kind
-                .map(|k| format!("&kind={}", k.filter_key()))
-                .unwrap_or_default(),
+            all_href = esc(&index_href(view.q, None, view.kind, view.open_only)),
+            total = view.total,
             chips = chips,
         )
     };
 
-    let list = if docs.is_empty() {
-        if total == 0 {
-            "<p class=\"empty\">Nothing here yet. Agents can drop files with <code class=\"inline\">PUT /d/&lt;project&gt;/&lt;slug&gt;</code>, or use <a href=\"/new\">drop</a>.</p>".to_string()
-        } else {
-            "<p class=\"empty\">No documents match this search.</p>".to_string()
-        }
+    let open_btn = if view.total_open_comments > 0 || view.open_only {
+        let on = if view.open_only { " on" } else { "" };
+        format!(
+            r#"<a class="open-filter-btn{on}" href="{href}"><span class="open-dot" aria-hidden="true"></span>Open comments ({n})</a>"#,
+            on = on,
+            href = esc(&index_href(view.q, view.project, view.kind, !view.open_only)),
+            n = view.total_open_comments,
+        )
     } else {
-        grouped_lists(docs)
+        String::new()
     };
 
-    let count = if docs.len() == total {
-        format!("{} document{}", total, if total == 1 { "" } else { "s" })
+    let search_tail = if view.q.is_empty() {
+        r#"<kbd class="search-kbd">/</kbd>"#.to_string()
     } else {
-        format!("{} of {} documents", docs.len(), total)
+        format!(
+            r#"<a class="search-clear" href="{}" aria-label="Clear search">×</a>"#,
+            esc(&index_href("", view.project, view.kind, view.open_only))
+        )
+    };
+
+    let list = if view.docs.is_empty() {
+        if view.total == 0 {
+            "<div class=\"card\"><p class=\"empty\">Nothing here yet. Agents can drop files with <code class=\"inline\">PUT /d/&lt;project&gt;/&lt;slug&gt;</code>, or use <a href=\"/new\">+ Drop</a>.</p></div>".to_string()
+        } else {
+            "<div class=\"card\"><p class=\"empty\">No documents match this filter. <a href=\"/\">Reset filters</a>.</p></div>".to_string()
+        }
+    } else {
+        grouped_lists(view.docs, view.open_comments)
+    };
+
+    let filter_strip = if project_chips.is_empty() && kind_pills.is_empty() {
+        String::new()
+    } else {
+        format!(r#"<div class="filter-strip">{project_chips}{kind_pills}</div>"#)
+    };
+
+    let count_line = if view.docs.len() != view.total && view.total > 0 {
+        format!(
+            r#"<p class="count">Showing {} of {} documents</p>"#,
+            view.docs.len(),
+            view.total
+        )
+    } else {
+        String::new()
     };
 
     shell(
@@ -674,95 +1194,122 @@ pub fn index(
         true,
         &format!(
             r#"
-<div class="toolbar">
-  <form method="get" action="/">
-    <input type="search" name="q" value="{q}" placeholder="Search title, slug, or project" aria-label="Search">
+<div class="search-row">
+  <form method="get" action="/" class="search-form">
+    <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="inbox-search" type="search" name="q" value="{q}" placeholder="Search title, slug, or project…" aria-label="Search">
     {kind_hidden}
     {project_hidden}
-    <button type="submit">Search</button>
+    {comments_hidden}
+    {search_tail}
   </form>
+  {open_btn}
 </div>
-{project_chips}
-<nav class="kinds">
-  <a class="{all_on}" href="/?q={qenc}&project={proj}">{all_label}</a>
-  {filters}
-</nav>
-<p class="count">{count}</p>
+{filter_strip}
+{count_line}
 {list}
 "#,
-            q = esc(q),
-            qenc = qenc(q),
-            proj = qenc(proj_q),
-            all_label = if project.is_some() {
-                "All types"
-            } else {
-                "All"
-            },
-            kind_hidden = kind
+            q = esc(view.q),
+            kind_hidden = view
+                .kind
                 .map(|k| format!(
                     r#"<input type="hidden" name="kind" value="{}">"#,
                     k.filter_key()
                 ))
                 .unwrap_or_default(),
-            project_hidden = project
+            project_hidden = view
+                .project
                 .map(|p| format!(r#"<input type="hidden" name="project" value="{}">"#, esc(p)))
                 .unwrap_or_default(),
-            all_on = all_on.trim(),
-            filters = filters,
-            project_chips = project_chips,
-            count = esc(&count),
+            comments_hidden = if view.open_only {
+                r#"<input type="hidden" name="comments" value="open">"#
+            } else {
+                ""
+            },
+            search_tail = search_tail,
+            open_btn = open_btn,
+            filter_strip = filter_strip,
+            count_line = count_line,
             list = list,
         ),
     )
 }
 
-fn grouped_lists(docs: &[Meta]) -> String {
+fn grouped_lists(docs: &[Meta], open_comments: &[usize]) -> String {
     let mut order: Vec<String> = Vec::new();
     for d in docs {
         if !order.iter().any(|p| p == &d.project) {
             order.push(d.project.clone());
         }
     }
+    let zero = 0usize;
     order
         .iter()
         .map(|project| {
-            let items: Vec<&Meta> = docs.iter().filter(|d| &d.project == project).collect();
-            let rows: String = items.iter().map(|d| doc_row(d)).collect();
+            let rows: Vec<String> = docs
+                .iter()
+                .zip(open_comments.iter().chain(std::iter::repeat(&zero)))
+                .filter(|(d, _)| &d.project == project)
+                .map(|(d, n)| doc_row(d, *n))
+                .collect();
+            let n = rows.len();
+            let rows: String = rows.concat();
             format!(
                 r#"<section class="project-block">
   <div class="project-head">
     <h2><a href="/?project={p}">{label}</a></h2>
-    <span class="n">{n}</span>
+    <span class="n">{n} document{plural}</span>
   </div>
   <div class="card"><ul class="docs">{rows}</ul></div>
 </section>"#,
                 p = qenc(project),
                 label = esc(project),
-                n = items.len(),
+                n = n,
+                plural = if n == 1 { "" } else { "s" },
                 rows = rows,
             )
         })
         .collect()
 }
 
-fn doc_row(d: &Meta) -> String {
+fn doc_row(d: &Meta, open_comments: usize) -> String {
     let k = view_kind(&d.content_type, &d.slug);
+    let badge_cls = format!("badge k-{}", k.filter_key());
+    let notes = if open_comments == 0 {
+        String::new()
+    } else {
+        format!(r#"<span class="open-comments">{open_comments} open</span>"#)
+    };
+    let pdf_quick = if matches!(k, Kind::File) {
+        String::new()
+    } else {
+        format!(r#"<a href="{}/pdf">PDF</a>"#, esc(&d.href()))
+    };
     format!(
-        r#"<li>
+        r#"<li class="doc-item">
   <a class="row-link" href="{href}">
-    <span class="badge">{badge}</span>
-    <span>
-      <span class="title">{title}</span>
-      <div class="sub">{slug} · {size}</div>
+    <span class="{badge_cls}">{badge}</span>
+    <span class="row-main">
+      <span class="row-title-line">
+        <span class="title">{title}</span>
+        {notes}
+      </span>
+      <div class="sub"><code>{slug}</code> · {size}</div>
     </span>
-    <span class="when">{when}</span>
   </a>
+  <span class="row-end">
+    <span class="row-quick"><a href="{href}/raw">Raw</a>{pdf_quick}</span>
+    <span class="when">{when}</span>
+  </span>
 </li>"#,
         href = esc(&d.href()),
+        badge_cls = badge_cls,
         badge = esc(k.short()),
         title = esc(&d.title),
+        notes = notes,
         slug = esc(&d.slug),
         size = esc(&human_size(d.bytes)),
+        pdf_quick = pdf_quick,
         when = time_el(&d.updated),
     )
 }
@@ -772,31 +1319,56 @@ pub fn drop_form() -> String {
         "gist — drop",
         true,
         r#"
-<h2>Drop a document</h2>
-<p class="muted">For agents, prefer <code>gist put</code>. A markdown or HTML file can bring images, audio, and video with it.</p>
-<div class="card pad">
-<form method="post" action="/d" enctype="multipart/form-data">
-  <label for="project">Project</label>
-  <input id="project" name="project" type="text" value="inbox" placeholder="inbox">
-  <p></p>
-  <label for="slug">Slug (optional, e.g. notes.md)</label>
-  <input id="slug" name="slug" type="text" placeholder="auto-generated if empty">
-  <p></p>
-  <label for="title">Title (optional)</label>
-  <input id="title" name="title" type="text">
-  <p></p>
-  <label for="file">Page</label>
-  <input id="file" name="file" type="file" required>
-  <p></p>
-  <label for="media">Images, audio, or video (optional)</label>
-  <input id="media" name="media" type="file" multiple accept="image/*,audio/*,video/*">
-  <p class="muted">Use the same file name the page references, such as <code>hero.png</code> for <code>![](hero.png)</code>.</p>
-  <p></p>
-  <button type="submit">Save</button>
-</form>
+<div class="drop-wrap">
+  <h2>Drop a document</h2>
+  <p class="drop-sub">Upload a Markdown, HTML, text, image, or PDF file. For agents, prefer <code class="inline">gist put</code>.</p>
+  <div class="card pad">
+    <form method="post" action="/d" enctype="multipart/form-data" class="form-stack">
+      <label class="dropzone" id="file-dropzone" for="file">
+        <strong>Choose a page or drop it here</strong>
+        <span>Markdown, HTML, text, image, or PDF</span>
+        <div class="dropzone-name" id="file-dropzone-name"></div>
+        <input id="file" name="file" type="file" class="sr-only" required>
+      </label>
+      <div class="field-grid">
+        <div class="field">
+          <label for="project">Project</label>
+          <input id="project" name="project" type="text" value="inbox" placeholder="inbox">
+        </div>
+        <div class="field">
+          <label for="slug">Slug (optional)</label>
+          <input id="slug" name="slug" type="text" placeholder="auto-generated if empty">
+        </div>
+      </div>
+      <div class="field">
+        <label for="title">Title (optional)</label>
+        <input id="title" name="title" type="text" placeholder="Inferred from first heading if empty">
+      </div>
+      <div class="field">
+        <label for="media">Attached images, audio, or video (optional)</label>
+        <input id="media" name="media" type="file" multiple accept="image/*,audio/*,video/*">
+      </div>
+      <div class="form-actions">
+        <a class="btn ghost" href="/">Cancel</a>
+        <button type="submit" class="solid">Save document</button>
+      </div>
+    </form>
+  </div>
 </div>
 "#,
     )
+}
+
+pub struct NotesEmbed<'a> {
+    pub json: &'a str,
+    pub open: usize,
+}
+
+fn article_has_matching_h1(meta: &Meta, rendered: &Rendered) -> bool {
+    rendered
+        .toc
+        .first()
+        .is_some_and(|t| t.level == 1 && t.text.trim().eq_ignore_ascii_case(meta.title.trim()))
 }
 
 pub fn document(
@@ -805,6 +1377,7 @@ pub fn document(
     rendered: &Rendered,
     newer: Option<&Meta>,
     older: Option<&Meta>,
+    notes: Option<NotesEmbed<'_>>,
 ) -> String {
     let extra = match kind {
         Kind::Image => format!(
@@ -828,19 +1401,40 @@ pub fn document(
 
     let toc_html = toc_nav(&rendered.toc);
     let has_toc = !toc_html.is_empty();
+    let commentable = notes.is_some();
+    let comments_url = format!("{}/comments", meta.href());
     let article = if matches!(kind, Kind::Markdown | Kind::Html | Kind::Text) {
-        format!("<article class=\"doc\">{}</article>", rendered.html)
+        let url_attr = if commentable {
+            format!(" data-comments-url=\"{}\"", esc(&comments_url))
+        } else {
+            String::new()
+        };
+        format!(
+            "<article class=\"doc\"{url}>{body}</article>",
+            url = url_attr,
+            body = rendered.html
+        )
     } else {
         extra
     };
+    let rail = if commentable {
+        r#"<div class="comment-rail" id="comment-rail" hidden></div>"#
+    } else {
+        ""
+    };
     let body_html = if has_toc {
         format!(
-            r#"<div class="doc-layout has-toc">{toc}{article}</div>"#,
+            r#"<div class="doc-layout has-toc">{toc}{article}{rail}</div>"#,
             toc = toc_html,
-            article = article
+            article = article,
+            rail = rail
         )
     } else if matches!(kind, Kind::Markdown | Kind::Html | Kind::Text) {
-        format!(r#"<div class="doc-layout">{article}</div>"#)
+        format!(
+            r#"<div class="doc-layout">{article}{rail}</div>"#,
+            article = article,
+            rail = rail
+        )
     } else {
         article
     };
@@ -857,9 +1451,9 @@ pub fn document(
             })
             .collect();
         format!(
-            r#"<label class="theme-pick">Code theme
-  <select id="code-theme" aria-label="Code theme">{opts}</select>
-</label>"#
+            r#"<label class="more-label" for="code-theme">Code theme</label>
+        <select id="code-theme" aria-label="Code theme">{opts}</select>
+        <div class="more-div"></div>"#
         )
     } else {
         String::new()
@@ -894,12 +1488,46 @@ pub fn document(
         asset_rev(include_str!("../static/doc.js"))
     );
     let pdf_btn = pdf_action(kind, meta);
-    let toc_btn = if has_toc {
-        r#"<input type="checkbox" class="toc-check" id="toc-toggle" checked aria-controls="doc-toc">
-    <label class="btn ghost toc-toggle-btn" for="toc-toggle">Contents</label>"#
+    let (comments_btn, comments_json) = if let Some(notes) = notes {
+        let badge = if notes.open == 0 {
+            String::new()
+        } else {
+            format!(r#" <span class="badge-num">{}</span>"#, notes.open)
+        };
+        (
+            format!(
+                r#"<button type="button" class="tool-btn" id="comments-toggle" aria-pressed="true">Comments{badge}</button>"#,
+            ),
+            format!(
+                r#"<script type="application/json" id="doc-comments">{json}</script>"#,
+                json = notes.json
+            ),
+        )
+    } else {
+        (String::new(), String::new())
+    };
+    let lost_tray = if commentable {
+        r#"<div id="comment-lost" class="comment-lost" hidden></div>"#
     } else {
         ""
     };
+    let toc_btn = if has_toc {
+        r#"<input type="checkbox" class="toc-check" id="toc-toggle" checked aria-controls="doc-toc">
+    <label class="tool-btn toc-toggle-btn" for="toc-toggle">Contents</label>"#
+    } else {
+        ""
+    };
+    let title_heading = if article_has_matching_h1(meta, rendered) {
+        String::new()
+    } else {
+        format!("<h2>{}</h2>", esc(&meta.title))
+    };
+    let crumb = format!(
+        r#"<span class="crumb"><span class="sep">/</span><a href="/?project={p}">{pl}</a><span class="sep">/</span><span class="current">{slug}</span></span>"#,
+        p = qenc(&meta.project),
+        pl = esc(&meta.project),
+        slug = esc(&meta.slug),
+    );
     let mut body_class = "doc-page".to_string();
     if rendered.has_code {
         body_class.push_str(" has-code");
@@ -914,19 +1542,31 @@ pub fn document(
         &format!(
             r#"
 <div class="doc-head">
-  <a href="/?project={project}">← {project_label}</a>
-  <h2>{title}</h2>
-  <p class="meta-line">{kind} · {project_label}/{slug} · {size} · {when}</p>
-  <div class="actions">
-    <a class="btn ghost" href="{href}/raw">Raw</a>
-    {pdf_btn}
-    {toc_btn}
-    {width_pick}
-    {theme_pick}
-    <form method="post" action="{href}/delete">
-      <button class="danger" type="submit">Delete</button>
-    </form>
+  {title_heading}
+  <div class="doc-head-row">
+    <p class="meta-line">{kind} · {size} · {when}</p>
+    <div class="actions">
+      {toc_btn}
+      {width_pick}
+      {comments_btn}
+      <span class="nav-sep" aria-hidden="true"></span>
+      <a class="tool-btn" href="{href}/raw">Raw</a>
+      {pdf_btn}
+      <div class="more-wrap">
+        <button type="button" class="tool-btn" id="doc-more-btn" aria-haspopup="true" aria-expanded="false" aria-label="More options">···</button>
+        <div class="more-menu" id="doc-more-menu" hidden>
+          {theme_pick}
+          <button type="button" class="more-item" id="doc-print-btn">Print page</button>
+          <div class="more-div"></div>
+          <form method="post" action="{href}/delete" id="doc-delete-form">
+            <button class="more-item danger" id="doc-delete-btn" type="submit">Delete document</button>
+          </form>
+        </div>
+      </div>
+    </div>
   </div>
+  {lost_tray}
+  {comments_json}
 </div>
 {body_html}
 <nav class="pager">
@@ -935,16 +1575,16 @@ pub fn document(
   {older}
 </nav>
 "#,
-            title = esc(&meta.title),
+            title_heading = title_heading,
             kind = esc(kind.label()),
-            project = qenc(&meta.project),
-            project_label = esc(&meta.project),
-            slug = esc(&meta.slug),
             href = esc(&meta.href()),
             size = esc(&human_size(meta.bytes)),
             when = time_el(&meta.updated),
             pdf_btn = pdf_btn,
             toc_btn = toc_btn,
+            comments_btn = comments_btn,
+            lost_tray = lost_tray,
+            comments_json = comments_json,
             width_pick = width_pick(),
             theme_pick = theme_pick,
             body_html = body_html,
@@ -954,6 +1594,7 @@ pub fn document(
         &body_class,
         extra_css,
         &extra_head,
+        &crumb,
     )
 }
 
@@ -1096,7 +1737,7 @@ fn pdf_action(kind: Kind, meta: &Meta) -> String {
     }
     let name = crate::pdf::filename(&meta.slug);
     format!(
-        r#"<a class="btn ghost" href="{href}/pdf" download="{name}" aria-label="Export PDF">PDF</a>"#,
+        r#"<a class="tool-btn" href="{href}/pdf" download="{name}" aria-label="Export PDF">PDF</a>"#,
         href = esc(&meta.href()),
         name = esc(&name),
     )
@@ -1137,8 +1778,60 @@ pub fn not_found() -> String {
     shell(
         "gist — missing",
         true,
-        "<h2>Not found</h2><p class=\"muted\">No document with that slug. <a href=\"/\">Back to inbox</a>.</p>",
+        "<div class=\"card pad\"><h2>Not found</h2><p class=\"muted\">No document with that slug. <a href=\"/\">Back to inbox</a>.</p></div>",
     )
+}
+
+fn human_size(n: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * 1024;
+    if n >= MB {
+        format!("{:.1} MB", n as f64 / MB as f64)
+    } else if n >= KB {
+        format!("{:.1} KB", n as f64 / KB as f64)
+    } else {
+        format!("{n} B")
+    }
+}
+
+/// UTC label for when script is off. The instant in `datetime` is what the
+/// browser turns into the viewer's local clock.
+fn time_el(t: &OffsetDateTime) -> String {
+    let iso = t.format(&Rfc3339).unwrap_or_default();
+    format!(
+        r#"<time datetime="{iso}">{label}</time>"#,
+        iso = esc(&iso),
+        label = esc(&human_time(t)),
+    )
+}
+
+fn human_time(t: &OffsetDateTime) -> String {
+    let now = OffsetDateTime::now_utc();
+    let hm = format_description!("[hour]:[minute]");
+    let day = format_description!("[day padding:none] [month repr:short] [year]");
+    let clock = t.format(hm).unwrap_or_default();
+    if t.date() == now.date() {
+        format!("today {clock}")
+    } else if now.date().previous_day() == Some(t.date()) {
+        format!("yesterday {clock}")
+    } else {
+        t.format(day)
+            .unwrap_or_else(|_| t.format(&Rfc3339).unwrap_or_else(|_| t.to_string()))
+    }
+}
+
+fn qenc(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.as_bytes() {
+        match *b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char)
+            }
+            b' ' => out.push('+'),
+            c => out.push_str(&format!("%{c:02X}")),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1201,7 +1894,7 @@ mod tests {
             has_mermaid: false,
             has_code: false,
         };
-        let html = document(&meta, Kind::Html, &rendered, None, None);
+        let html = document(&meta, Kind::Html, &rendered, None, None, None);
         assert!(html.contains("class=\"doc-layout has-toc\""));
         assert!(html.contains("On this page"));
         assert!(html.contains("/static/doc.js"));
@@ -1227,7 +1920,7 @@ mod tests {
             created: OffsetDateTime::now_utc(),
             updated: OffsetDateTime::now_utc(),
         };
-        let html = document(&meta, Kind::Markdown, &Rendered::default(), None, None);
+        let html = document(&meta, Kind::Markdown, &Rendered::default(), None, None, None);
         assert!(!html.contains("id=\"toc-toggle\""));
     }
 
@@ -1256,7 +1949,6 @@ mod tests {
         assert!(html.contains("max-width: var(--page);"));
         assert!(html.contains("article.doc h2 { font-size: 1.28rem; margin: 1.7em 0 0.45em; }"));
         assert!(html.contains("color: var(--link);"));
-        assert!(!html.contains("margin-left: auto; margin-right: auto;"));
         assert!(!html.contains("--measure"));
         assert!(html.contains("article.doc > * { max-width: none; }"));
     }
@@ -1272,7 +1964,7 @@ mod tests {
             created: OffsetDateTime::now_utc(),
             updated: OffsetDateTime::now_utc(),
         };
-        let html = document(&meta, Kind::Markdown, &Rendered::default(), None, None);
+        let html = document(&meta, Kind::Markdown, &Rendered::default(), None, None, None);
         assert!(html.contains("role=\"radiogroup\" aria-label=\"Page width\""));
         assert!(html.contains("id=\"width-s\""));
         assert!(html.contains("id=\"width-m\""));
@@ -1302,7 +1994,7 @@ mod tests {
             created: OffsetDateTime::now_utc(),
             updated: OffsetDateTime::now_utc(),
         };
-        let html = document(&meta, Kind::Markdown, &Rendered::default(), None, None);
+        let html = document(&meta, Kind::Markdown, &Rendered::default(), None, None, None);
         assert!(html.contains("href=\"/d/inbox/notes.md/pdf\""));
         assert!(html.contains("download=\"notes.pdf\""));
         assert!(html.contains("/static/doc.js"));
@@ -1320,61 +2012,16 @@ mod tests {
             created: OffsetDateTime::now_utc(),
             updated: OffsetDateTime::now_utc(),
         };
-        let html = document(&meta, Kind::Pdf, &Rendered::default(), None, None);
+        let html = document(&meta, Kind::Pdf, &Rendered::default(), None, None, None);
         assert!(html.contains("download=\"report.pdf\""));
         assert!(html.contains("/d/inbox/report.pdf/pdf"));
         assert!(!html.contains("id=\"export-pdf\""));
     }
-}
 
-fn human_size(n: u64) -> String {
-    const KB: u64 = 1024;
-    const MB: u64 = 1024 * 1024;
-    if n >= MB {
-        format!("{:.1} MB", n as f64 / MB as f64)
-    } else if n >= KB {
-        format!("{:.1} KB", n as f64 / KB as f64)
-    } else {
-        format!("{n} B")
+    #[test]
+    fn login_escapes_error_message() {
+        let html = login(Some("<script>alert(1)</script>"), None);
+        assert!(!html.contains("<script>alert(1)</script>"));
+        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
     }
-}
-
-/// UTC label for when script is off. The instant in `datetime` is what the
-/// browser turns into the viewer's local clock.
-fn time_el(t: &OffsetDateTime) -> String {
-    let iso = t.format(&Rfc3339).unwrap_or_default();
-    format!(
-        r#"<time datetime="{iso}">{label}</time>"#,
-        iso = esc(&iso),
-        label = esc(&human_time(t)),
-    )
-}
-
-fn human_time(t: &OffsetDateTime) -> String {
-    let now = OffsetDateTime::now_utc();
-    let hm = format_description!("[hour]:[minute]");
-    let day = format_description!("[day padding:none] [month repr:short] [year]");
-    let clock = t.format(hm).unwrap_or_default();
-    if t.date() == now.date() {
-        format!("today {clock}")
-    } else if now.date().previous_day() == Some(t.date()) {
-        format!("yesterday {clock}")
-    } else {
-        t.format(day)
-            .unwrap_or_else(|_| t.format(&Rfc3339).unwrap_or_else(|_| t.to_string()))
-    }
-}
-
-fn qenc(s: &str) -> String {
-    let mut out = String::new();
-    for b in s.as_bytes() {
-        match *b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(*b as char)
-            }
-            b' ' => out.push('+'),
-            c => out.push_str(&format!("%{c:02X}")),
-        }
-    }
-    out
 }

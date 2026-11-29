@@ -144,6 +144,11 @@ curl -fsS -X POST "$GIST_URL/api/docs" \
 | `GET` | `/d/{slug}/pdf` | PDF of the document (headings become the outline) |
 | `PUT` | `/d/{project}/{slug}/media/{path}` | Attach an image, audio, or video file |
 | `GET` | `/d/{project}/{slug}/media/{path}` | Fetch that file |
+| `GET` | `/d/{project}/{slug}/comments` | Threads on passages in that document |
+| `POST` | `/d/{project}/{slug}/comments` | Add a thread (`quote`, `body`, optional `prefix`, `suffix`, `block`) |
+| `POST` | `/d/{project}/{slug}/comments/{id}` | Reply (`body`) |
+| `POST` | `/d/{project}/{slug}/comments/{id}/resolve` | Resolve a thread |
+| `GET` | `/api/comments` | Open threads across the inbox |
 | `DELETE` | `/api/docs/{slug}` | Remove |
 | `GET` | `/api/docs` | JSON list |
 | `GET` | `/health` | Liveness, no auth |

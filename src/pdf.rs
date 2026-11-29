@@ -1,4 +1,4 @@
-use crate::render::Kind;
+use crate::render::{decode_entities, find_heading_open, strip_tags, Kind};
 use markdown2pdf::config::ConfigSource;
 use std::fs;
 use std::io::Write;
@@ -38,8 +38,7 @@ pub fn render_with_media(
         Kind::Image => render_image(title, slug, body),
         Kind::Markdown | Kind::Html | Kind::Text => {
             let markdown = to_markdown(kind, title, body);
-            let root = media_root.filter(|path| path.is_dir());
-            bytes_from_markdown(&markdown, title, root)
+            bytes_from_markdown(&markdown, title, media_root)
         }
     }
 }
@@ -49,19 +48,23 @@ fn bytes_from_markdown(
     title: &str,
     image_root: Option<&Path>,
 ) -> Result<Vec<u8>, String> {
-    let cfg = config_toml(title, image_root);
+    let fallback;
+    let confined_root = match image_root {
+        Some(path) => path,
+        None => {
+            // Always supply an image_root so markdown2pdf never falls back to
+            // unconfined relative path reads against the process CWD.
+            fallback =
+                std::env::temp_dir().join(format!("gist-no-media-{}", nanoid::nanoid!(12)));
+            &fallback
+        }
+    };
+    let cfg = config_toml(title, confined_root);
     markdown2pdf::parse_into_bytes(markdown.to_string(), ConfigSource::Embedded(&cfg), None)
         .map_err(|e| e.to_string())
 }
 
-fn config_toml(title: &str, image_root: Option<&Path>) -> String {
-    let root = match image_root {
-        Some(path) => format!(
-            "image_root = {}\n",
-            toml_string(&path.display().to_string())
-        ),
-        None => String::new(),
-    };
+fn config_toml(title: &str, image_root: &Path) -> String {
     format!(
         r#"
 theme = "github"
@@ -81,9 +84,10 @@ enabled = false
 [security]
 allow_remote_images = false
 allow_absolute_image_paths = false
-{root}"#,
+image_root = {root}
+"#,
         title = toml_string(title),
-        root = root,
+        root = toml_string(&image_root.display().to_string()),
     )
 }
 
@@ -94,6 +98,8 @@ fn toml_string(s: &str) -> String {
             '\\' => out.push_str("\\\\"),
             '"' => out.push_str("\\\""),
             '\n' | '\r' => out.push(' '),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04X}", c as u32)),
             c => out.push(c),
         }
     }
@@ -106,9 +112,26 @@ fn to_markdown(kind: Kind, title: &str, body: &[u8]) -> String {
     match kind {
         Kind::Markdown => text.into_owned(),
         Kind::Html => html_to_markdown(title, &text),
-        Kind::Text => format!("# {}\n\n```\n{}\n```\n", heading_text(title), text),
+        Kind::Text => {
+            let fence = backtick_fence(&text);
+            format!("# {}\n\n{fence}\n{text}\n{fence}\n", heading_text(title))
+        }
         _ => format!("# {}\n", heading_text(title)),
     }
+}
+
+fn backtick_fence(s: &str) -> String {
+    let mut max_run = 0usize;
+    let mut cur = 0usize;
+    for b in s.bytes() {
+        if b == b'`' {
+            cur += 1;
+            max_run = max_run.max(cur);
+        } else {
+            cur = 0;
+        }
+    }
+    "`".repeat(max_run.max(2) + 1)
 }
 
 fn heading_text(s: &str) -> String {
@@ -121,7 +144,7 @@ fn html_to_markdown(title: &str, html: &str) -> String {
     let lower = html.to_ascii_lowercase();
     let mut i = 0;
     let mut saw_h1 = false;
-    while let Some((start, level)) = find_heading_open(&lower, i) {
+    while let Some((start, level)) = find_heading_open(&lower, i, 6) {
         out.push_str(&html_chunk_to_md(&html[i..start]));
         let Some(open_end) = html[start..].find('>').map(|n| start + n) else {
             break;
@@ -248,48 +271,6 @@ fn html_chunk_to_md(s: &str) -> String {
     decode_entities(&strip_tags(&t))
 }
 
-fn find_heading_open(lower: &str, from: usize) -> Option<(usize, u8)> {
-    let bytes = lower.as_bytes();
-    let mut i = from;
-    while i + 3 < bytes.len() {
-        if bytes[i] == b'<' && bytes[i + 1] == b'h' {
-            let n = bytes[i + 2];
-            if matches!(n, b'1' | b'2' | b'3' | b'4' | b'5' | b'6') {
-                let next = bytes[i + 3];
-                if next == b'>' || next.is_ascii_whitespace() {
-                    return Some((i, n - b'0'));
-                }
-            }
-        }
-        i += 1;
-    }
-    None
-}
-
-fn strip_tags(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut in_tag = false;
-    for c in s.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => out.push(c),
-            _ => {}
-        }
-    }
-    out
-}
-
-fn decode_entities(s: &str) -> String {
-    s.replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&apos;", "'")
-        .replace("&nbsp;", " ")
-}
-
 fn render_image(title: &str, slug: &str, body: &[u8]) -> Result<Vec<u8>, String> {
     let ext = image_ext(slug);
     let dir: PathBuf = std::env::temp_dir().join(format!("gist-pdf-{}", nanoid::nanoid!(8)));
@@ -407,5 +388,50 @@ mod tests {
         if std::env::var("GIST_DUMP_PDF").is_ok() {
             std::fs::write("/tmp/gist-keep.pdf", &pdf).unwrap();
         }
+    }
+
+    #[test]
+    fn pdf_without_media_root_does_not_read_relative_files_from_cwd() {
+        // Minimal valid 1x1 PNG placed in temp dir, referenced via a relative
+        // path from CWD if image_root were omitted.
+        let png: &[u8] = &[
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
+            0x00, 0x90, 0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08,
+            0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D,
+            0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+        let cwd = std::env::current_dir().unwrap();
+        let probe = cwd.join(format!("target/gist-pdf-probe-{}.png", nanoid::nanoid!(6)));
+        std::fs::create_dir_all(probe.parent().unwrap()).unwrap();
+        std::fs::write(&probe, png).unwrap();
+        let rel = probe.strip_prefix(&cwd).unwrap().to_string_lossy().into_owned();
+        let md = format!("# Test\n\n![secret]({rel})\n");
+        let pdf = render_with_media(Kind::Markdown, "Test", "t.md", md.as_bytes(), None)
+            .expect("pdf");
+        let _ = std::fs::remove_file(&probe);
+        let plain = inflate_pdf_streams(&pdf);
+        assert!(
+            !plain.contains("/Subtype /Image"),
+            "PDF must not embed files outside media_root"
+        );
+    }
+
+    #[test]
+    fn control_chars_in_title_and_backticks_in_text_export() {
+        let pdf = render(
+            Kind::Text,
+            "Title\twith\x07control",
+            "log.txt",
+            b"before\n```\ninside\n```\nafter",
+        )
+        .expect("pdf");
+        assert!(pdf.starts_with(b"%PDF"));
+    }
+
+    #[test]
+    fn html_entities_are_not_double_decoded() {
+        let md = html_to_markdown("Doc", "<p>&amp;lt;script&amp;gt;</p>");
+        assert!(md.contains("&lt;script&gt;"), "{md}");
     }
 }

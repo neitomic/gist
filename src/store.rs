@@ -1,14 +1,20 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex as StdMutex};
 use time::OffsetDateTime;
 use tokio::fs;
+use tokio::sync::Mutex as AsyncMutex;
 use unicode_normalization::UnicodeNormalization;
 
 pub const DEFAULT_PROJECT: &str = "inbox";
 
+type LockMap = HashMap<(String, String), Arc<AsyncMutex<()>>>;
+
 #[derive(Clone)]
 pub struct Store {
     root: PathBuf,
+    locks: Arc<StdMutex<LockMap>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -74,7 +80,17 @@ impl std::error::Error for StoreError {}
 
 impl Store {
     pub fn new(root: PathBuf) -> Self {
-        Self { root }
+        Self {
+            root,
+            locks: Arc::new(StdMutex::new(HashMap::new())),
+        }
+    }
+
+    pub fn doc_lock(&self, project: &str, slug: &str) -> Arc<AsyncMutex<()>> {
+        let mut map = self.locks.lock().unwrap_or_else(|e| e.into_inner());
+        map.entry((project.to_string(), slug.to_string()))
+            .or_insert_with(|| Arc::new(AsyncMutex::new(())))
+            .clone()
     }
 
     pub fn validate_name(name: &str) -> Result<(), StoreError> {
@@ -154,6 +170,8 @@ impl Store {
         content_type: String,
         body: &[u8],
     ) -> Result<Meta, StoreError> {
+        let lock = self.doc_lock(project, slug);
+        let _guard = lock.lock().await;
         let dir = self.dir(project, slug).await?;
         fs::create_dir_all(&dir).await?;
 
@@ -166,7 +184,7 @@ impl Store {
             Err(_) => now,
         };
 
-        let tmp = dir.join("content.tmp");
+        let tmp = dir.join(format!("content.{}.tmp", nanoid::nanoid!(8)));
         fs::write(&tmp, body).await?;
         fs::rename(tmp, dir.join("content")).await?;
 
@@ -179,7 +197,7 @@ impl Store {
             created,
             updated: now,
         };
-        let meta_tmp = dir.join("meta.tmp");
+        let meta_tmp = dir.join(format!("meta.{}.tmp", nanoid::nanoid!(8)));
         fs::write(&meta_tmp, serde_json::to_vec_pretty(&meta)?).await?;
         fs::rename(meta_tmp, meta_path).await?;
         Ok(meta)
@@ -201,8 +219,10 @@ impl Store {
     }
 
     pub async fn delete(&self, project: &str, slug: &str) -> Result<(), StoreError> {
+        let lock = self.doc_lock(project, slug);
+        let _guard = lock.lock().await;
         let dir = self.dir(project, slug).await?;
-        if !dir.exists() {
+        if !tokio::fs::try_exists(&dir).await.unwrap_or(false) {
             return Err(StoreError::NotFound);
         }
         fs::remove_dir_all(&dir).await?;
@@ -214,6 +234,12 @@ impl Store {
                     }
                 }
             }
+        }
+        drop(_guard);
+        let mut map = self.locks.lock().unwrap_or_else(|e| e.into_inner());
+        let key = (project.to_string(), slug.to_string());
+        if map.get(&key).is_some_and(|arc| Arc::strong_count(arc) <= 2) {
+            map.remove(&key);
         }
         Ok(())
     }
@@ -266,18 +292,14 @@ impl Store {
                 }
             }
         }
-        out.sort_by(|a, b| b.updated.cmp(&a.updated));
+        out.sort_by_key(|m| std::cmp::Reverse(m.updated));
         Ok(out)
     }
 
-    /// Directory of media files for a document, when it exists.
+    /// Directory of media files for a document (returned even if it does not
+    /// exist yet so PDF export stays confined to the document's media root).
     pub async fn media_dir(&self, project: &str, slug: &str) -> Option<PathBuf> {
-        let dir = self.dir(project, slug).await.ok()?.join("media");
-        if tokio::fs::try_exists(&dir).await.unwrap_or(false) {
-            Some(dir)
-        } else {
-            None
-        }
+        Some(self.dir(project, slug).await.ok()?.join("media"))
     }
 
     pub async fn put_media(
@@ -288,6 +310,8 @@ impl Store {
         body: &[u8],
     ) -> Result<String, StoreError> {
         let rel = crate::media::normalize_media_rel(rel).ok_or(StoreError::BadSlug)?;
+        let lock = self.doc_lock(project, slug);
+        let _guard = lock.lock().await;
         let doc = self.require_doc(project, slug).await?;
         let (root, path) = media_file(&doc, &rel)?;
         fs::create_dir_all(&root).await?;
@@ -318,9 +342,12 @@ impl Store {
         rel: &str,
     ) -> Result<(), StoreError> {
         let rel = crate::media::normalize_media_rel(rel).ok_or(StoreError::BadSlug)?;
+        let lock = self.doc_lock(project, slug);
+        let _guard = lock.lock().await;
         let doc = self.require_doc(project, slug).await?;
-        let (_root, path) = media_file(&doc, &rel)?;
-        match fs::remove_file(&path).await {
+        let (root, path) = media_file(&doc, &rel)?;
+        let canon = contained_file(&root, &path).await?;
+        match fs::remove_file(&canon).await {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(StoreError::NotFound),
             Err(e) => Err(e.into()),
@@ -367,6 +394,8 @@ impl Store {
     }
 
     pub async fn clear_media(&self, project: &str, slug: &str) -> Result<(), StoreError> {
+        let lock = self.doc_lock(project, slug);
+        let _guard = lock.lock().await;
         let doc = self.require_doc(project, slug).await?;
         let dir = doc.join("media");
         match fs::remove_dir_all(&dir).await {
@@ -376,7 +405,7 @@ impl Store {
         }
     }
 
-    async fn require_doc(&self, project: &str, slug: &str) -> Result<PathBuf, StoreError> {
+    pub async fn require_doc(&self, project: &str, slug: &str) -> Result<PathBuf, StoreError> {
         let dir = self.dir(project, slug).await?;
         if !tokio::fs::try_exists(dir.join("meta.json"))
             .await
@@ -402,7 +431,7 @@ fn media_file(doc_dir: &Path, rel: &str) -> Result<(PathBuf, PathBuf), StoreErro
 
 fn tmp_sibling(path: &Path) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".tmp");
+    name.push(format!(".{}.tmp", nanoid::nanoid!(8)));
     path.with_file_name(name)
 }
 
@@ -523,8 +552,23 @@ fn truncate_bytes(s: &str, max: usize) -> &str {
 pub fn guess_title(slug: &str, content_type: &str, body: &[u8]) -> String {
     if content_type.contains("markdown") || slug.ends_with(".md") {
         if let Ok(text) = std::str::from_utf8(body) {
+            let mut fence: Option<(char, usize)> = None;
             for line in text.lines() {
-                let trimmed = line.trim();
+                let trimmed = line.trim_start();
+                if let Some((fc, flen)) = fence {
+                    let run = trimmed.chars().take_while(|&c| c == fc).count();
+                    if run >= flen && trimmed[run * fc.len_utf8()..].trim().is_empty() {
+                        fence = None;
+                    }
+                    continue;
+                }
+                if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+                    let fc = trimmed.chars().next().unwrap();
+                    let run = trimmed.chars().take_while(|&c| c == fc).count();
+                    fence = Some((fc, run));
+                    continue;
+                }
+                let trimmed = trimmed.trim();
                 if let Some(rest) = trimmed.strip_prefix('#') {
                     let title = rest.trim_start_matches('#').trim();
                     if !title.is_empty() {
@@ -742,5 +786,16 @@ mod tests {
             .unwrap()
             .is_empty());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn guess_title_skips_hash_lines_inside_code_fences() {
+        let md = b"```bash\n# shell comment\necho hi\n```\n\n# Real Heading\n";
+        assert_eq!(guess_title("notes.md", "text/markdown", md), "Real Heading");
+        let no_heading = b"```python\n# only a comment\n```\nplain text\n";
+        assert_eq!(
+            guess_title("notes.md", "text/markdown", no_heading),
+            "notes.md"
+        );
     }
 }

@@ -161,9 +161,11 @@ pub fn render_document(kind: Kind, body: &[u8], media_prefix: Option<&str>) -> V
             let text = String::from_utf8_lossy(body);
             let html = wrap_tables(sanitize(&text, media_prefix));
             let (html, toc) = extract_html_toc(html);
+            let has_mermaid = html.contains("class=\"mermaid\"") || html.contains("class='mermaid'");
             View::Html(Rendered {
                 html,
                 toc,
+                has_mermaid,
                 ..Rendered::default()
             })
         }
@@ -353,6 +355,7 @@ fn unique_id(used: &mut HashMap<String, u32>, id: String) -> String {
 fn sanitize(html: &str, media_prefix: Option<&str>) -> String {
     let mut builder = ammonia::Builder::default();
     builder
+        .add_clean_content_tags(["title"])
         .add_tags([
             "div", "input", "section", "aside", "nav", "video", "audio", "source", "picture",
         ])
@@ -414,7 +417,7 @@ fn extract_html_toc(html: String) -> (String, Vec<TocItem>) {
     let mut out = String::with_capacity(html.len() + 64);
     let lower = html.to_ascii_lowercase();
     let mut i = 0;
-    while let Some((start, level)) = find_heading_open(&lower, i) {
+    while let Some((start, level)) = find_heading_open(&lower, i, 4) {
         out.push_str(&html[i..start]);
         let Some(open_end) = html[start..].find('>').map(|n| start + n) else {
             out.push_str(&html[start..]);
@@ -468,13 +471,14 @@ fn extract_html_toc(html: String) -> (String, Vec<TocItem>) {
     (out, toc)
 }
 
-fn find_heading_open(lower: &str, from: usize) -> Option<(usize, u8)> {
+pub fn find_heading_open(lower: &str, from: usize, max_level: u8) -> Option<(usize, u8)> {
     let bytes = lower.as_bytes();
+    let max_digit = b'0' + max_level.clamp(1, 6);
     let mut i = from;
     while i + 3 < bytes.len() {
         if bytes[i] == b'<' && bytes[i + 1] == b'h' {
             let n = bytes[i + 2];
-            if matches!(n, b'1' | b'2' | b'3' | b'4') {
+            if n >= b'1' && n <= max_digit {
                 let next = bytes[i + 3];
                 if next == b'>' || next.is_ascii_whitespace() {
                     return Some((i, n - b'0'));
@@ -518,47 +522,57 @@ fn attr_id(open_tag: &str) -> Option<String> {
     }
 }
 
-fn strip_tags(s: &str) -> String {
+pub fn strip_tags(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut in_tag = false;
+    let mut quote: Option<char> = None;
     for c in s.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => out.push(c),
-            _ => {}
+        if in_tag {
+            if let Some(q) = quote {
+                if c == q {
+                    quote = None;
+                }
+            } else if c == '"' || c == '\'' {
+                quote = Some(c);
+            } else if c == '>' {
+                in_tag = false;
+            }
+        } else if c == '<' {
+            in_tag = true;
+            quote = None;
+        } else {
+            out.push(c);
         }
     }
     out
 }
 
-fn decode_entities(s: &str) -> String {
+pub fn decode_entities(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);
         rest = &rest[i..];
-        let decoded = if rest.starts_with("&amp;") {
-            rest = &rest[5..];
+        let decoded = if let Some(next) = rest.strip_prefix("&amp;") {
+            rest = next;
             Some('&')
-        } else if rest.starts_with("&lt;") {
-            rest = &rest[4..];
+        } else if let Some(next) = rest.strip_prefix("&lt;") {
+            rest = next;
             Some('<')
-        } else if rest.starts_with("&gt;") {
-            rest = &rest[4..];
+        } else if let Some(next) = rest.strip_prefix("&gt;") {
+            rest = next;
             Some('>')
-        } else if rest.starts_with("&quot;") {
-            rest = &rest[6..];
+        } else if let Some(next) = rest.strip_prefix("&quot;") {
+            rest = next;
             Some('"')
-        } else if rest.starts_with("&#39;") || rest.starts_with("&apos;") {
-            rest = if rest.starts_with("&#39;") {
-                &rest[5..]
-            } else {
-                &rest[6..]
-            };
+        } else if let Some(next) = rest
+            .strip_prefix("&#39;")
+            .or_else(|| rest.strip_prefix("&apos;"))
+        {
+            rest = next;
             Some('\'')
-        } else if rest.starts_with("&nbsp;") {
-            rest = &rest[6..];
+        } else if let Some(next) = rest.strip_prefix("&nbsp;") {
+            rest = next;
             Some(' ')
         } else {
             None

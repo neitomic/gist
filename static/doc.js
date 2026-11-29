@@ -22,6 +22,16 @@
   } catch (e) {}
   document.documentElement.setAttribute("data-width", pageWidth);
 
+  var COMMENTS_KEY = "gist-comments";
+  var RESOLVED_KEY = "gist-comments-resolved";
+  var commentsOn = true;
+  var showResolved = false;
+  try {
+    commentsOn = localStorage.getItem(COMMENTS_KEY) !== "off";
+    showResolved = localStorage.getItem(RESOLVED_KEY) === "on";
+  } catch (e) {}
+  document.documentElement.setAttribute("data-comments", commentsOn ? "on" : "off");
+
   function onReady(fn) {
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", fn);
@@ -44,13 +54,59 @@
     }
     wireTocToggle();
     wirePageWidth();
+    wireDocMenu();
     addCopyButtons();
     watchToc();
     loadMermaid();
     wireImageZoom();
+    wireComments();
   });
 
   var expandedMermaid = null;
+
+  function wireDocMenu() {
+    var btn = document.getElementById("doc-more-btn");
+    var menu = document.getElementById("doc-more-menu");
+    if (!btn || !menu) return;
+    function setOpen(open) {
+      menu.hidden = !open;
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      if (!open) resetDelete();
+    }
+    btn.addEventListener("click", function (e) {
+      e.stopPropagation();
+      setOpen(menu.hidden);
+    });
+    document.addEventListener("click", function (e) {
+      if (!menu.hidden && !menu.contains(e.target) && e.target !== btn) setOpen(false);
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && !menu.hidden) setOpen(false);
+    });
+    var printBtn = document.getElementById("doc-print-btn");
+    if (printBtn) {
+      printBtn.addEventListener("click", function () {
+        setOpen(false);
+        window.print();
+      });
+    }
+    var delForm = document.getElementById("doc-delete-form");
+    var delBtn = document.getElementById("doc-delete-btn");
+    function resetDelete() {
+      if (!delBtn) return;
+      delBtn.dataset.confirm = "0";
+      delBtn.textContent = "Delete document";
+    }
+    if (delForm && delBtn) {
+      delForm.addEventListener("submit", function (e) {
+        if (delBtn.dataset.confirm !== "1") {
+          e.preventDefault();
+          delBtn.dataset.confirm = "1";
+          delBtn.textContent = "Confirm delete?";
+        }
+      });
+    }
+  }
 
   function wireTocToggle() {
     var box = document.getElementById("toc-toggle");
@@ -139,17 +195,59 @@
   }
 
   var imageZoom = null;
+  var openCommentForElement = null;
+
+  function canCommentDoc() {
+    var article = document.querySelector("article.doc");
+    return !!(article && article.getAttribute("data-comments-url"));
+  }
+
+  function imageQuote(img) {
+    var block = blockOf(img);
+    if (block) {
+      var cap = block.querySelector("figcaption");
+      if (cap && cap.textContent && cap.textContent.trim()) {
+        return cap.textContent.trim().replace(/\s+/g, " ").slice(0, 160);
+      }
+    }
+    var alt = (img.getAttribute("alt") || "").trim().replace(/\s+/g, " ");
+    if (alt) return alt.slice(0, 160);
+    var src = img.getAttribute("src") || img.src || "";
+    var clean = src.split("?")[0].split("#")[0];
+    var parts = clean.split("/");
+    return decodeURIComponent(parts[parts.length - 1] || "image");
+  }
 
   // A click opens the picture to the window. Another click shows it at its
   // own pixel size when that is larger, so a screenshot can be read. Escape,
   // Close, or the dimmed margin puts it back.
   function wireImageZoom() {
+    var commentable = canCommentDoc();
     document.querySelectorAll("article.doc img").forEach(function (img) {
       img.addEventListener("click", function (e) {
         e.preventDefault();
         e.stopPropagation();
         openImage(img);
       });
+      if (!commentable || !blockOf(img)) return;
+      if (img.parentElement && img.parentElement.classList.contains("img-wrap")) return;
+      var wrap = document.createElement("span");
+      wrap.className = "img-wrap";
+      img.parentNode.insertBefore(wrap, img);
+      wrap.appendChild(img);
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "img-comment-btn";
+      btn.textContent = "Comment";
+      btn.setAttribute("aria-label", "Comment on this image");
+      btn.addEventListener("click", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (openCommentForElement) {
+          openCommentForElement(img, imageQuote(img), btn.getBoundingClientRect());
+        }
+      });
+      wrap.appendChild(btn);
     });
   }
 
@@ -162,10 +260,28 @@
     var view = document.createElement("img");
     view.src = img.currentSrc || img.src;
     view.alt = img.alt || "";
+    var actions = document.createElement("div");
+    actions.className = "img-zoom-actions";
+    if (canCommentDoc() && blockOf(img)) {
+      var commentBtn = document.createElement("button");
+      commentBtn.type = "button";
+      commentBtn.className = "img-zoom-close";
+      commentBtn.textContent = "Comment";
+      commentBtn.addEventListener("click", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeImage();
+        if (openCommentForElement) {
+          openCommentForElement(img, imageQuote(img), img.getBoundingClientRect());
+        }
+      });
+      actions.appendChild(commentBtn);
+    }
     var close = document.createElement("button");
     close.type = "button";
     close.className = "img-zoom-close";
     close.textContent = "Close";
+    actions.appendChild(close);
     var zoomed = false;
     function fit() {
       zoomed = false;
@@ -200,13 +316,13 @@
     document.body.appendChild(back);
     document.body.appendChild(stage);
     stage.appendChild(view);
-    document.body.appendChild(close);
+    document.body.appendChild(actions);
     document.body.classList.add("has-img-overlay");
     function onKey(e) {
       if (e.key === "Escape") closeImage();
     }
     document.addEventListener("keydown", onKey);
-    imageZoom = { back: back, stage: stage, close: close, onKey: onKey };
+    imageZoom = { back: back, stage: stage, close: actions, onKey: onKey };
   }
 
   function closeImage() {
@@ -221,7 +337,14 @@
   }
 
   function loadMermaid() {
-    if (!document.querySelector("pre.mermaid")) return;
+    var blocks = document.querySelectorAll("pre.mermaid");
+    if (!blocks.length) return;
+    blocks.forEach(function (pre) {
+      var wrap = pre.closest && pre.closest(".mermaid-wrap");
+      if (wrap && !wrap.dataset.mermaidSource) {
+        wrap.dataset.mermaidSource = (pre.textContent || "").trim().replace(/\s+/g, " ");
+      }
+    });
     var s = document.createElement("script");
     s.src = "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js";
     s.onload = function () {
@@ -291,6 +414,11 @@
     var btnReset = mermaidBtn("Reset", "Reset zoom", "reset");
     var btnExpand = mermaidBtn("Expand", "Expand diagram", "expand");
     btnExpand.setAttribute("aria-expanded", "false");
+    var btnComment = null;
+    if (canCommentDoc() && blockOf(wrap)) {
+      btnComment = mermaidBtn("Comment", "Comment on this diagram", "comment");
+      toolbar.appendChild(btnComment);
+    }
     toolbar.appendChild(btnOut);
     toolbar.appendChild(label);
     toolbar.appendChild(btnIn);
@@ -357,6 +485,17 @@
       if (state.expanded) collapseMermaid(state);
       else expandMermaid(state);
     });
+    if (btnComment) {
+      btnComment.addEventListener("click", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (state.expanded) collapseMermaid(state);
+        if (openCommentForElement) {
+          var src = (wrap.dataset.mermaidSource || "diagram").slice(0, 120);
+          openCommentForElement(wrap, src, btnComment.getBoundingClientRect());
+        }
+      });
+    }
 
     viewport.addEventListener(
       "wheel",
@@ -639,5 +778,1008 @@
     applyMermaidLayout(state);
     state.viewport.scrollLeft = state.prevScroll[0];
     state.viewport.scrollTop = state.prevScroll[1];
+  }
+
+  function wireComments() {
+    var dataNode = document.getElementById("doc-comments");
+    var article = document.querySelector("article.doc");
+    if (!dataNode || !article || !article.getAttribute("data-comments-url")) return;
+    var data;
+    try {
+      data = JSON.parse(dataNode.textContent || "{}");
+    } catch (e) {
+      return;
+    }
+    var comments = data.comments || [];
+    var url = article.getAttribute("data-comments-url");
+    var rail = document.getElementById("comment-rail");
+    var lostHost = document.getElementById("comment-lost");
+    var toggle = document.getElementById("comments-toggle");
+    var savedRange = null;
+    var focusedHash = false;
+    var hint = null;
+    var hintSel = null;
+    var composer = null;
+    var popover = null;
+    var popoverId = null;
+    var resolvedToggle = null;
+    var drafts = {};
+    var lastRailMode = railMode();
+    var resizeTimer = null;
+
+    function shown(c) {
+      return showResolved || !c.resolved;
+    }
+
+    function hasResolvedComments() {
+      return comments.some(function (c) { return c.resolved; });
+    }
+
+    function toggleResolved() {
+      showResolved = !showResolved;
+      try { localStorage.setItem(RESOLVED_KEY, showResolved ? "on" : "off"); } catch (e) {}
+      paint();
+    }
+
+    function railMode() {
+      if (!commentsOn) return false;
+      if (document.documentElement.getAttribute("data-width") === "l") return false;
+      return window.innerWidth >= 1120;
+    }
+
+    function setComments(on) {
+      commentsOn = on;
+      try {
+        localStorage.setItem(COMMENTS_KEY, on ? "on" : "off");
+      } catch (e) {}
+      document.documentElement.setAttribute("data-comments", on ? "on" : "off");
+      if (toggle) toggle.setAttribute("aria-pressed", on ? "true" : "false");
+      if (!on) {
+        closePopover();
+        closeComposer(false);
+        hideHint();
+      }
+      paint();
+    }
+
+    function updateToggle() {
+      if (!toggle) return;
+      var open = comments.filter(function (c) { return !c.resolved; }).length;
+      toggle.textContent = "Comments";
+      if (open) {
+        toggle.appendChild(document.createTextNode(" "));
+        var num = document.createElement("span");
+        num.className = "badge-num";
+        num.textContent = String(open);
+        toggle.appendChild(num);
+      }
+      toggle.setAttribute("aria-pressed", commentsOn ? "true" : "false");
+      var showActionBtn = commentsOn && !railMode() && hasResolvedComments();
+      if (showActionBtn) {
+        if (!resolvedToggle) {
+          resolvedToggle = document.createElement("button");
+          resolvedToggle.type = "button";
+          resolvedToggle.className = "tool-btn";
+          resolvedToggle.id = "comments-resolved-toggle";
+          resolvedToggle.addEventListener("click", toggleResolved);
+          if (toggle.parentNode) toggle.parentNode.insertBefore(resolvedToggle, toggle.nextSibling);
+        }
+        resolvedToggle.textContent = showResolved ? "Hide resolved" : "Show resolved";
+        resolvedToggle.hidden = false;
+      } else if (resolvedToggle) {
+        resolvedToggle.hidden = true;
+      }
+    }
+
+    function isMediaBlock(block) {
+      if (!block) return false;
+      return block.classList.contains("mermaid-wrap") || !!block.querySelector(".mermaid-wrap, img, video, audio");
+    }
+
+    function mediaKindLabel(block) {
+      if (!block) return "On this passage";
+      if (block.classList.contains("mermaid-wrap") || block.querySelector(".mermaid-wrap")) return "On this diagram";
+      if (block.querySelector("img, video, audio")) return "On this image";
+      return "On this passage";
+    }
+
+    openCommentForElement = function (el, quote, rect) {
+      var block = blockOf(el);
+      if (!block || !quote) return;
+      if (!commentsOn) setComments(true);
+      openComposer({
+        quote: quote,
+        prefix: "",
+        suffix: "",
+        block: block.getAttribute("data-block") || "",
+        range: null,
+        rect: rect || block.getBoundingClientRect(),
+      });
+    };
+
+    function setActiveComment(id) {
+      article.querySelectorAll("mark.gist-comment.is-active, .has-comment-media.is-active").forEach(function (el) {
+        if (!id || (el.dataset.comment !== id && el.dataset.mediaComment !== id)) {
+          el.classList.remove("is-active");
+        }
+      });
+      document.querySelectorAll(".comment-card.is-active").forEach(function (el) {
+        if (!id || el.dataset.comment !== id) el.classList.remove("is-active");
+      });
+      if (!id) return;
+      article
+        .querySelectorAll('mark.gist-comment[data-comment="' + cssEscape(id) + '"]')
+        .forEach(function (el) { el.classList.add("is-active"); });
+      var c = comments.filter(function (item) { return item.id === id; })[0];
+      if (c && c.block) {
+        var blk = article.querySelector('.has-comment-media[data-block="' + cssEscape(c.block) + '"]');
+        if (blk) blk.classList.add("is-active");
+      }
+      document
+        .querySelectorAll('.comment-card[data-comment="' + cssEscape(id) + '"]')
+        .forEach(function (el) { el.classList.add("is-active"); });
+    }
+
+    function clearMarks() {
+      article.querySelectorAll("mark.gist-comment").forEach(function (mark) {
+        var parent = mark.parentNode;
+        if (!parent) return;
+        while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
+        parent.removeChild(mark);
+        if (parent.normalize) parent.normalize();
+      });
+      article.querySelectorAll(".has-comment-changed").forEach(function (el) {
+        el.classList.remove("has-comment-changed");
+        delete el.dataset.changedComment;
+      });
+      article.querySelectorAll(".has-comment-media").forEach(function (el) {
+        el.classList.remove("has-comment-media", "is-active");
+        delete el.dataset.mediaComment;
+      });
+    }
+
+    function paint() {
+      lastRailMode = railMode();
+      clearMarks();
+      updateToggle();
+      var placed = [];
+      comments.forEach(function (c) {
+        if (!shown(c)) return;
+        var block = c.block ? article.querySelector('[data-block="' + cssEscape(c.block) + '"]') : null;
+        if (c.anchor === "lost" || !block) {
+          c._where = "lost";
+          return;
+        }
+        var range = isMediaBlock(block) && block.classList.contains("mermaid-wrap")
+          ? null
+          : findQuote(block, c.quote, c.prefix, c.suffix);
+        if (!range) {
+          if (c.anchor !== "changed" && isMediaBlock(block)) {
+            block.classList.add("has-comment-media");
+            if (!block.dataset.mediaComment) block.dataset.mediaComment = c.id;
+            c._where = "media";
+          } else {
+            block.classList.add("has-comment-changed");
+            if (!block.dataset.changedComment) block.dataset.changedComment = c.id;
+            c._where = "block";
+          }
+          placed.push(c);
+          return;
+        }
+        var mark = wrapRange(range, c.id);
+        if (mark) c._where = "mark";
+        else if (c.anchor !== "changed" && isMediaBlock(block)) {
+          block.classList.add("has-comment-media");
+          if (!block.dataset.mediaComment) block.dataset.mediaComment = c.id;
+          c._where = "media";
+        } else {
+          block.classList.add("has-comment-changed");
+          if (!block.dataset.changedComment) block.dataset.changedComment = c.id;
+          c._where = "block";
+        }
+        placed.push(c);
+      });
+      renderLost();
+      renderRail(placed);
+      var hash = location.hash || "";
+      if (!focusedHash && hash.indexOf("#comment-") === 0) {
+        focusedHash = true;
+        focusComment(decodeURIComponent(hash.slice("#comment-".length)));
+      }
+    }
+
+    function renderLost() {
+      if (!lostHost) return;
+      lostHost.innerHTML = "";
+      var lost = comments.filter(function (c) { return shown(c) && c._where === "lost"; });
+      if (!lost.length) {
+        lostHost.hidden = true;
+        return;
+      }
+      lostHost.hidden = false;
+      var title = document.createElement("p");
+      title.className = "comment-changed";
+      title.textContent = "These notes no longer match a passage.";
+      lostHost.appendChild(title);
+      lost.forEach(function (c) { lostHost.appendChild(buildCard(c, false)); });
+    }
+
+    function renderRail(placed) {
+      if (!rail) return;
+      rail.innerHTML = "";
+      var resolvedCount = comments.filter(function (c) { return c.resolved; }).length;
+      var openCount = comments.length - resolvedCount;
+      if (!railMode() || (!placed.length && !resolvedCount)) {
+        rail.hidden = true;
+        return;
+      }
+      rail.hidden = false;
+      var tools = document.createElement("div");
+      tools.className = "comment-rail-tools";
+      var label = document.createElement("span");
+      label.className = "comment-rail-title";
+      label.textContent = openCount ? "Comments · " + openCount + " open" : "Comments";
+      tools.appendChild(label);
+      if (resolvedCount) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = showResolved ? "Hide resolved" : "Show resolved (" + resolvedCount + ")";
+        btn.addEventListener("click", toggleResolved);
+        tools.appendChild(btn);
+      }
+      rail.appendChild(tools);
+      if (!placed.length) return;
+      var host = document.createElement("div");
+      host.className = "comment-rail-cards";
+      placed.forEach(function (c) { host.appendChild(buildCard(c, false)); });
+      rail.appendChild(host);
+      layoutCards(host);
+    }
+
+    function layoutCards(host) {
+      host.style.height = article.offsetHeight + "px";
+      var railTop = host.getBoundingClientRect().top;
+      var cards = Array.prototype.filter.call(host.children, function (el) {
+        return el.classList && el.classList.contains("comment-card");
+      });
+      cards.sort(function (a, b) {
+        return anchorTop(a, railTop) - anchorTop(b, railTop);
+      });
+      var y = 0;
+      cards.forEach(function (card) {
+        var want = anchorTop(card, railTop);
+        if (want < y) want = y;
+        card.style.top = want + "px";
+        y = want + card.offsetHeight + 12;
+      });
+      if (y > article.offsetHeight) host.style.height = y + "px";
+    }
+
+    function anchorTop(card, railTop) {
+      var mark = article.querySelector('mark.gist-comment[data-comment="' + cssEscape(card.dataset.comment) + '"]');
+      var block = card.dataset.block
+        ? article.querySelector('[data-block="' + cssEscape(card.dataset.block) + '"]')
+        : null;
+      var el = mark || block;
+      if (!el) return 0;
+      return el.getBoundingClientRect().top - railTop;
+    }
+
+    function buildCard(c, inPopover) {
+      var card = document.createElement("article");
+      card.className = "comment-card" + (c.resolved ? " is-resolved" : "");
+      if (!inPopover) card.id = "comment-" + c.id;
+      card.dataset.comment = c.id;
+      card.dataset.block = c.block || "";
+      card.tabIndex = 0;
+      var head = document.createElement("header");
+      var anchor = document.createElement("span");
+      var targetBlock = c.block
+        ? article.querySelector('[data-block="' + cssEscape(c.block) + '"]')
+        : null;
+      anchor.textContent =
+        c.anchor === "changed"
+          ? "Passage edited"
+          : c.anchor === "lost"
+          ? "Lost"
+          : c._where === "media"
+          ? mediaKindLabel(targetBlock)
+          : "On this passage";
+      head.appendChild(anchor);
+      var headActions = document.createElement("div");
+      headActions.className = "comment-head-actions";
+      if (!c.resolved) {
+        headActions.appendChild(actionButton("Resolve", function () { setResolved(c, true); }));
+      } else {
+        headActions.appendChild(actionButton("Reopen", function () { setResolved(c, false); }));
+      }
+      var del = actionButton("Delete", function () {
+        if (del.dataset.confirm !== "1") {
+          del.dataset.confirm = "1";
+          del.textContent = "Confirm";
+          return;
+        }
+        removeComment(c);
+      });
+      del.classList.add("danger");
+      headActions.appendChild(del);
+      head.appendChild(headActions);
+      card.appendChild(head);
+      if (c.anchor === "changed") {
+        var changed = document.createElement("p");
+        changed.className = "comment-changed";
+        changed.textContent = "The words in this passage changed.";
+        card.appendChild(changed);
+      }
+      var quote = document.createElement("blockquote");
+      quote.textContent = c.quote;
+      card.appendChild(quote);
+      (c.notes || []).forEach(function (note) {
+        var row = document.createElement("div");
+        row.className = "comment-note";
+        var whoRow = document.createElement("div");
+        whoRow.className = "who-row";
+        var who = document.createElement("span");
+        who.className = "who";
+        who.textContent = note.by || "you";
+        whoRow.appendChild(who);
+        if (note.at) {
+          var at = document.createElement("span");
+          at.className = "at";
+          var formatted = window.__gistLocalTime ? window.__gistLocalTime(note.at) : null;
+          at.textContent = formatted ? formatted.replace(/^today /, "") : "";
+          if (at.textContent) whoRow.appendChild(at);
+        }
+        var body = document.createElement("div");
+        body.className = "note-body";
+        body.textContent = note.body || "";
+        row.appendChild(whoRow);
+        row.appendChild(body);
+        card.appendChild(row);
+      });
+      if (!c.resolved) {
+        var replyOpen = !!drafts[c.id] || inPopover;
+        var trigger = document.createElement("button");
+        trigger.type = "button";
+        trigger.className = "comment-reply-trigger";
+        trigger.textContent = "Reply…";
+        trigger.hidden = replyOpen;
+
+        var replyWrap = document.createElement("div");
+        replyWrap.hidden = !replyOpen;
+
+        var box = document.createElement("textarea");
+        box.setAttribute("aria-label", "Reply");
+        box.placeholder = "Write a reply… (Enter to send)";
+        if (drafts[c.id]) box.value = drafts[c.id];
+        box.addEventListener("input", function () {
+          if (box.value) drafts[c.id] = box.value;
+          else delete drafts[c.id];
+        });
+        function closeReply() {
+          if (inPopover) return;
+          replyWrap.hidden = true;
+          trigger.hidden = false;
+          var host = rail && rail.querySelector(".comment-rail-cards");
+          if (host && railMode()) layoutCards(host);
+        }
+        box.addEventListener("keydown", function (e) {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            sendReply(c, box.value, box);
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            if (box.value) {
+              e.stopPropagation();
+              box.value = "";
+              delete drafts[c.id];
+              closeReply();
+              card.focus();
+              return;
+            }
+            closeReply();
+            card.focus();
+            if (!(popover && popover.contains(card))) e.stopPropagation();
+          }
+        });
+        replyWrap.appendChild(box);
+        var replyBtns = document.createElement("div");
+        replyBtns.className = "comment-actions";
+        var sendBtn = actionButton("Send", function () { sendReply(c, box.value, box); });
+        sendBtn.classList.add("primary");
+        replyBtns.appendChild(sendBtn);
+        if (!inPopover) {
+          replyBtns.appendChild(actionButton("Cancel", function () {
+            box.value = "";
+            delete drafts[c.id];
+            closeReply();
+          }));
+        }
+        replyWrap.appendChild(replyBtns);
+
+        trigger.addEventListener("click", function () {
+          trigger.hidden = true;
+          replyWrap.hidden = false;
+          var host = rail && rail.querySelector(".comment-rail-cards");
+          if (host && railMode()) layoutCards(host);
+          box.focus();
+        });
+        card.appendChild(trigger);
+        card.appendChild(replyWrap);
+      }
+      card.addEventListener("mouseenter", function () { setActiveComment(c.id); });
+      card.addEventListener("mouseleave", function () { setActiveComment(null); });
+      card.addEventListener("focusin", function () { setActiveComment(c.id); });
+      card.addEventListener("focusout", function (e) {
+        if (!card.contains(e.relatedTarget)) setActiveComment(null);
+      });
+      card.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" && e.target === card) {
+          var trig = card.querySelector(".comment-reply-trigger");
+          if (trig && !trig.hidden) {
+            e.preventDefault();
+            trig.click();
+            return;
+          }
+          var field = card.querySelector("textarea");
+          if (field) {
+            e.preventDefault();
+            field.focus();
+          }
+        }
+      });
+      return card;
+    }
+
+    function actionButton(label, fn) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = label;
+      btn.addEventListener("click", fn);
+      return btn;
+    }
+
+    function focusComment(id) {
+      var card = document.getElementById("comment-" + id);
+      if (card && railMode()) {
+        card.focus();
+        return;
+      }
+      var mark = article.querySelector('mark.gist-comment[data-comment="' + cssEscape(id) + '"]');
+      if (mark) openPopover(id, mark.getBoundingClientRect());
+      else if (card) card.focus();
+    }
+
+    function openPopover(id, rect) {
+      var c = comments.filter(function (item) { return item.id === id; })[0];
+      if (!c) return;
+      closePopover();
+      popover = document.createElement("div");
+      popover.className = "comment-popover";
+      popoverId = id;
+      popover.appendChild(buildCard(c, true));
+      document.body.appendChild(popover);
+      placeFloating(popover, rect);
+      var field = popover.querySelector("textarea");
+      if (field) field.focus();
+      else popover.querySelector(".comment-card").focus();
+    }
+
+    function closePopover() {
+      if (popover && popover.parentNode) popover.parentNode.removeChild(popover);
+      popover = null;
+      popoverId = null;
+    }
+
+    function placeFloating(el, rect) {
+      var left = Math.max(8, Math.min(rect.left, window.innerWidth - 340));
+      var top = rect.bottom + 8;
+      if (top > window.innerHeight - 160) top = Math.max(8, rect.top - 160);
+      el.style.left = left + "px";
+      el.style.top = top + "px";
+    }
+
+    function readSelection() {
+      var sel = window.getSelection();
+      if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+      var range = sel.getRangeAt(0);
+      if (!article.contains(range.commonAncestorContainer)) return null;
+      if (inside(range.startContainer, ".mermaid-wrap, .comment-card, .comment-compose")) return null;
+      var startBlock = blockOf(range.startContainer);
+      var endBlock = blockOf(range.endContainer);
+      if (!startBlock || startBlock !== endBlock) return null;
+      var quote = sel.toString();
+      if (!quote || !quote.trim() || quote.length > 400) return null;
+      var around = contextAround(startBlock, range);
+      return {
+        quote: quote,
+        prefix: around.prefix,
+        suffix: around.suffix,
+        block: startBlock.getAttribute("data-block"),
+        range: range.cloneRange(),
+        rect: range.getBoundingClientRect(),
+      };
+    }
+
+    function openComposer(sel) {
+      closePopover();
+      hideHint();
+      composer = ensureComposer();
+      composer.dataset.quote = sel.quote;
+      composer.dataset.prefix = sel.prefix;
+      composer.dataset.suffix = sel.suffix;
+      composer.dataset.block = sel.block || "";
+      savedRange = sel.range;
+      var q = composer.querySelector("blockquote");
+      if (q) q.textContent = sel.quote.trim();
+      composer.hidden = false;
+      placeFloating(composer, sel.rect);
+      var field = composer.querySelector("textarea");
+      field.value = "";
+      var err = composer.querySelector(".comment-changed");
+      if (err) err.textContent = "";
+      field.focus();
+    }
+
+    function ensureComposer() {
+      if (composer) return composer;
+      composer = document.createElement("form");
+      composer.className = "comment-compose";
+      composer.hidden = true;
+      var quotePreview = document.createElement("blockquote");
+      var field = document.createElement("textarea");
+      field.setAttribute("aria-label", "Comment");
+      field.placeholder = "Comment on this passage";
+      field.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          composer.requestSubmit();
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          closeComposer(true);
+        }
+      });
+      var err = document.createElement("p");
+      err.className = "comment-changed";
+      var actions = document.createElement("div");
+      actions.className = "comment-actions";
+      var post = document.createElement("button");
+      post.type = "submit";
+      post.className = "primary";
+      post.textContent = "Comment";
+      var cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.textContent = "Cancel";
+      cancel.addEventListener("click", function () { closeComposer(true); });
+      actions.appendChild(post);
+      actions.appendChild(cancel);
+      composer.appendChild(quotePreview);
+      composer.appendChild(field);
+      composer.appendChild(err);
+      composer.appendChild(actions);
+      composer.addEventListener("submit", function (e) {
+        e.preventDefault();
+        var text = field.value.trim();
+        if (!text) return;
+        post.disabled = true;
+        send("POST", url, {
+          quote: composer.dataset.quote,
+          prefix: composer.dataset.prefix,
+          suffix: composer.dataset.suffix,
+          block: composer.dataset.block,
+          body: text,
+          by: "you",
+        }).then(function (created) {
+          comments.push(created);
+          closeComposer(false);
+          paint();
+          focusComment(created.id);
+        }).catch(function (error) {
+          err.textContent = error.message || "Could not save the comment";
+        }).then(function () { post.disabled = false; });
+      });
+      document.body.appendChild(composer);
+      return composer;
+    }
+
+    function closeComposer(restore) {
+      if (!composer) return;
+      composer.hidden = true;
+      if (restore && savedRange) {
+        var sel = window.getSelection();
+        if (sel) {
+          sel.removeAllRanges();
+          sel.addRange(savedRange);
+        }
+      }
+    }
+
+    function showHint() {
+      var sel = readSelection();
+      if (!sel || !commentsOn) {
+        hideHint();
+        return;
+      }
+      hintSel = sel;
+      if (!hint) {
+        hint = document.createElement("button");
+        hint.type = "button";
+        hint.className = "comment-hint";
+        hint.textContent = "Comment";
+        hint.addEventListener("mousedown", function (e) { e.preventDefault(); });
+        hint.addEventListener("click", function () {
+          var current = readSelection() || hintSel;
+          if (current) openComposer(current);
+        });
+        document.body.appendChild(hint);
+      }
+      hint.hidden = false;
+      placeFloating(hint, sel.rect);
+    }
+
+    function hideHint() {
+      if (hint) hint.hidden = true;
+      hintSel = null;
+    }
+
+    function sendReply(c, text, field) {
+      text = (text || "").trim();
+      if (!text) return;
+      send("POST", url + "/" + encodeURIComponent(c.id), { body: text, by: "you" }).then(function (updated) {
+        delete drafts[c.id];
+        replaceComment(updated);
+        paint();
+        focusComment(updated.id);
+      }).catch(function (error) {
+        field.setCustomValidity(error.message || "Could not reply");
+        field.reportValidity();
+      });
+    }
+
+    function setResolved(c, resolved) {
+      var wasInPopover = !!(popover && popoverId === c.id);
+      var rect = popover ? popover.getBoundingClientRect() : null;
+      var path = url + "/" + encodeURIComponent(c.id) + (resolved ? "/resolve" : "/reopen");
+      send("POST", path, {}).then(function (updated) {
+        replaceComment(updated);
+        paint();
+        if (wasInPopover) {
+          if (shown(updated) && rect) openPopover(updated.id, rect);
+          else closePopover();
+        }
+      }).catch(function () {});
+    }
+
+    function removeComment(c) {
+      send("DELETE", url + "/" + encodeURIComponent(c.id)).then(function () {
+        delete drafts[c.id];
+        comments = comments.filter(function (item) { return item.id !== c.id; });
+        closePopover();
+        paint();
+      }).catch(function () {});
+    }
+
+    function replaceComment(updated) {
+      comments = comments.map(function (item) { return item.id === updated.id ? updated : item; });
+    }
+
+    function send(method, path, payload) {
+      var opts = {
+        method: method,
+        credentials: "same-origin",
+        headers: { Accept: "application/json", "X-Gist-Author": "you" },
+      };
+      if (payload) {
+        opts.headers["Content-Type"] = "application/json";
+        opts.body = JSON.stringify(payload);
+      }
+      return fetch(path, opts).then(function (res) {
+        if (res.status === 204) return null;
+        return res.text().then(function (text) {
+          var json = null;
+          try { json = text ? JSON.parse(text) : null; } catch (e) {}
+          if (!res.ok) {
+            var msg = (json && (json.error || json.message)) || text || ("Could not save (" + res.status + ")");
+            throw new Error(msg.trim());
+          }
+          return json;
+        });
+      });
+    }
+
+    if (toggle) {
+      toggle.addEventListener("click", function () { setComments(!commentsOn); });
+    }
+    article.addEventListener("mouseover", function (e) {
+      var mark = e.target.closest && e.target.closest("mark.gist-comment");
+      if (mark) {
+        setActiveComment(mark.dataset.comment);
+        return;
+      }
+      var media = e.target.closest && e.target.closest(".g-block.has-comment-media");
+      if (media && media.dataset.mediaComment) setActiveComment(media.dataset.mediaComment);
+    });
+    article.addEventListener("mouseout", function (e) {
+      var mark = e.target.closest && e.target.closest("mark.gist-comment");
+      if (mark) {
+        var next = e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest("mark.gist-comment");
+        if (!next || next.dataset.comment !== mark.dataset.comment) setActiveComment(null);
+        return;
+      }
+      var media = e.target.closest && e.target.closest(".g-block.has-comment-media");
+      if (media && (!e.relatedTarget || !media.contains(e.relatedTarget))) setActiveComment(null);
+    });
+    article.addEventListener("click", function (e) {
+      var mark = e.target.closest && e.target.closest("mark.gist-comment");
+      if (mark) {
+        if (railMode()) focusComment(mark.dataset.comment);
+        else openPopover(mark.dataset.comment, mark.getBoundingClientRect());
+        return;
+      }
+      if (railMode()) return;
+      var block = e.target.closest && e.target.closest(".g-block.has-comment-changed, .g-block.has-comment-media");
+      if (!block || (e.target.closest && e.target.closest("a, button, img"))) return;
+      var cid = block.dataset.changedComment || block.dataset.mediaComment;
+      if (cid) openPopover(cid, block.getBoundingClientRect());
+    });
+    document.addEventListener("mousedown", function (e) {
+      if (!popover) return;
+      if (e.target.closest && e.target.closest(".comment-popover, mark.gist-comment, .g-block.has-comment-changed, .g-block.has-comment-media")) return;
+      closePopover();
+    });
+    document.addEventListener("mouseup", function (e) {
+      if (e.target.closest && e.target.closest(".comment-hint, .comment-compose, .comment-card")) return;
+      setTimeout(showHint, 0);
+    });
+    document.addEventListener("keydown", function (e) {
+      if ((e.metaKey || e.ctrlKey) && e.altKey && !e.shiftKey && e.code === "KeyM") {
+        e.preventDefault();
+        var sel = readSelection();
+        if (sel) openComposer(sel);
+        else openAtCaret();
+        return;
+      }
+      if (e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && e.code === "KeyC") {
+        if (isField(e.target)) return;
+        e.preventDefault();
+        setComments(!commentsOn);
+        return;
+      }
+      if (e.key === "Escape") {
+        if (composer && !composer.hidden) {
+          e.preventDefault();
+          closeComposer(true);
+        } else if (popover) {
+          e.preventDefault();
+          closePopover();
+        }
+      }
+    });
+    if (rail) {
+      rail.addEventListener("keydown", function (e) {
+        if (isField(e.target)) return;
+        if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+        var cards = Array.prototype.slice.call(rail.querySelectorAll(".comment-card"));
+        if (!cards.length) return;
+        var current = -1;
+        cards.forEach(function (card, i) {
+          if (card === document.activeElement || card.contains(document.activeElement)) current = i;
+        });
+        var next = e.key === "ArrowDown" ? current + 1 : current - 1;
+        if (current < 0) next = 0;
+        if (next < 0) next = 0;
+        if (next >= cards.length) next = cards.length - 1;
+        cards[next].focus();
+        e.preventDefault();
+      });
+    }
+    window.addEventListener("resize", function () {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(function () {
+        if (railMode() !== lastRailMode) {
+          paint();
+          return;
+        }
+        var host = rail && rail.querySelector(".comment-rail-cards");
+        if (host && railMode()) layoutCards(host);
+      }, 150);
+    });
+    if (window.ResizeObserver) {
+      new ResizeObserver(function () {
+        var host = rail && rail.querySelector(".comment-rail-cards");
+        if (host && railMode()) layoutCards(host);
+      }).observe(article);
+    }
+    document.querySelectorAll('.width-pick input[name="page-width"]').forEach(function (radio) {
+      radio.addEventListener("change", function () { setTimeout(paint, 0); });
+    });
+    paint();
+
+    function openAtCaret() {
+      var sel = window.getSelection();
+      if (!sel || !sel.anchorNode) return;
+      var el = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
+      var mark = el && el.closest && el.closest("mark.gist-comment");
+      if (mark) focusComment(mark.dataset.comment);
+    }
+  }
+
+  function isField(el) {
+    if (!el || !el.tagName) return false;
+    var tag = el.tagName;
+    return tag === "TEXTAREA" || tag === "INPUT" || el.isContentEditable;
+  }
+
+  function blockOf(node) {
+    var el = node && node.nodeType === 1 ? node : node && node.parentElement;
+    return el && el.closest ? el.closest("[data-block]") : null;
+  }
+
+  function inside(node, selector) {
+    var el = node && node.nodeType === 1 ? node : node && node.parentElement;
+    return !!(el && el.closest && el.closest(selector));
+  }
+
+  function contextAround(block, range) {
+    try {
+      var before = document.createRange();
+      before.selectNodeContents(block);
+      before.setEnd(range.startContainer, range.startOffset);
+      var pre = before.toString();
+
+      var after = document.createRange();
+      after.selectNodeContents(block);
+      after.setStart(range.endContainer, range.endOffset);
+      var suf = after.toString();
+
+      return {
+        prefix: pre.slice(Math.max(0, pre.length - 48)),
+        suffix: suf.slice(0, 48),
+      };
+    } catch (e) {
+      return { prefix: "", suffix: "" };
+    }
+  }
+
+  // Wrap only text-node slices inside `range` so inline/table/list structure
+  // is never torn apart by extractContents() and clearMarks() cleanly restores it.
+  function wrapRange(range, id) {
+    var root = range.commonAncestorContainer;
+    if (root.nodeType === 3) {
+      var mark = document.createElement("mark");
+      mark.className = "gist-comment";
+      mark.dataset.comment = id;
+      try {
+        range.surroundContents(mark);
+        return mark;
+      } catch (e) {
+        return null;
+      }
+    }
+    var segments = [];
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (node) {
+        var parent = node.parentElement;
+        if (parent && parent.closest && parent.closest(".mermaid-toolbar, .copy-btn")) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    while (walker.nextNode()) {
+      var node = walker.currentNode;
+      if (!node.nodeValue) continue;
+      if (range.intersectsNode && !range.intersectsNode(node)) continue;
+      var s = node === range.startContainer ? range.startOffset : 0;
+      var e = node === range.endContainer ? range.endOffset : node.nodeValue.length;
+      if (e > s) segments.push({ node: node, start: s, end: e });
+    }
+    var first = null;
+    for (var i = segments.length - 1; i >= 0; i--) {
+      var seg = segments[i];
+      var sub = document.createRange();
+      sub.setStart(seg.node, seg.start);
+      sub.setEnd(seg.node, seg.end);
+      var el = document.createElement("mark");
+      el.className = "gist-comment";
+      el.dataset.comment = id;
+      try {
+        sub.surroundContents(el);
+        first = el;
+      } catch (err) {}
+    }
+    return first;
+  }
+
+  function findQuote(root, quote, prefix, suffix) {
+    if (!quote) return null;
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (node) {
+        var parent = node.parentElement;
+        if (parent && parent.closest && parent.closest(".mermaid-toolbar, .copy-btn")) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    var nodes = [];
+    var raw = "";
+    while (walker.nextNode()) {
+      nodes.push({ node: walker.currentNode, start: raw.length });
+      raw += walker.currentNode.nodeValue;
+    }
+    var norm = normalizeWithMap(raw);
+    var qn = quote.replace(/\s+/g, " ").trim();
+    if (!qn || !norm.map.length) return null;
+    var pn = (prefix || "").replace(/\s+/g, " ").trim();
+    var sn = (suffix || "").replace(/\s+/g, " ").trim();
+
+    var bestAt = -1;
+    var bestScore = -1;
+    var from = 0;
+    while (from <= norm.text.length - qn.length) {
+      var at = norm.text.indexOf(qn, from);
+      if (at < 0) break;
+      var score = 0;
+      if (pn && norm.text.slice(0, at).trimEnd().endsWith(pn)) score += 2;
+      if (sn && norm.text.slice(at + qn.length).trimStart().startsWith(sn)) score += 2;
+      if (score > bestScore) {
+        bestScore = score;
+        bestAt = at;
+      }
+      from = at + 1;
+    }
+    if (bestAt < 0) return null;
+    var start = norm.map[bestAt];
+    var endAt = Math.min(norm.map.length - 1, bestAt + qn.length - 1);
+    return rangeFrom(nodes, start, norm.map[endAt] + 1);
+  }
+
+  function normalizeWithMap(s) {
+    var text = "";
+    var map = [];
+    var pending = false;
+    for (var i = 0; i < s.length; i++) {
+      if (/\s/.test(s.charAt(i))) {
+        if (!pending && text.length) {
+          map.push(i);
+          text += " ";
+          pending = true;
+        }
+        continue;
+      }
+      pending = false;
+      map.push(i);
+      text += s.charAt(i);
+    }
+    return { text: text, map: map };
+  }
+
+  function rangeFrom(nodes, start, end) {
+    var a = pointAt(nodes, start);
+    var b = pointAt(nodes, end);
+    if (!a || !b) return null;
+    var range = document.createRange();
+    range.setStart(a.node, a.offset);
+    range.setEnd(b.node, b.offset);
+    return range;
+  }
+
+  function pointAt(nodes, index) {
+    for (var i = 0; i < nodes.length; i++) {
+      var len = nodes[i].node.nodeValue.length;
+      if (index <= nodes[i].start + len) {
+        return { node: nodes[i].node, offset: Math.max(0, index - nodes[i].start) };
+      }
+    }
+    if (!nodes.length) return null;
+    var last = nodes[nodes.length - 1];
+    return { node: last.node, offset: last.node.nodeValue.length };
+  }
+
+  function cssEscape(value) {
+    if (window.CSS && CSS.escape) return CSS.escape(value);
+    return String(value).replace(/[^a-zA-Z0-9_-]/g, "\\$&");
   }
 })();

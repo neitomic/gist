@@ -38,6 +38,38 @@ pub enum Command {
     },
     /// List documents as JSON
     List,
+    /// List or update comments attached to a passage
+    Comments {
+        /// project/slug, or a slug in inbox. Omit to list every open thread.
+        target: Option<String>,
+        /// Include resolved threads when listing the whole inbox
+        #[arg(long)]
+        all: bool,
+        /// Words the comment is attached to, as shown on the page
+        #[arg(long, conflicts_with_all = ["reply", "resolve", "reopen"])]
+        quote: Option<String>,
+        /// Note text. With --quote this adds a comment. With --reply this replies.
+        #[arg(long, conflicts_with_all = ["resolve", "reopen"])]
+        body: Option<String>,
+        /// Words before the quote, when the quote appears more than once
+        #[arg(long, requires = "quote")]
+        prefix: Option<String>,
+        /// Words after the quote, when the quote appears more than once
+        #[arg(long, requires = "quote")]
+        suffix: Option<String>,
+        /// Comment id to reply to
+        #[arg(long, conflicts_with_all = ["quote", "resolve", "reopen"])]
+        reply: Option<String>,
+        /// Comment id to resolve
+        #[arg(long, conflicts_with_all = ["quote", "reply", "reopen", "body"])]
+        resolve: Option<String>,
+        /// Comment id to reopen
+        #[arg(long, conflicts_with_all = ["quote", "reply", "resolve", "body"])]
+        reopen: Option<String>,
+        /// Name stored on a new note
+        #[arg(long)]
+        by: Option<String>,
+    },
     /// Print export lines for GIST_URL and GIST_TOKEN
     Env,
     /// Install a macOS launchd service and point this CLI at it
@@ -65,6 +97,29 @@ pub fn run(command: Command) -> Result<(), String> {
             title,
         } => put(file, project, slug, title),
         Command::List => list(),
+        Command::Comments {
+            target,
+            all,
+            quote,
+            body,
+            prefix,
+            suffix,
+            reply,
+            resolve,
+            reopen,
+            by,
+        } => comments(CommentsArgs {
+            target,
+            all,
+            quote,
+            body,
+            prefix,
+            suffix,
+            reply,
+            resolve,
+            reopen,
+            by,
+        }),
         Command::Env => print_env(),
         Command::Install => crate::service::install(),
         Command::Uninstall => crate::service::uninstall(),
@@ -177,9 +232,140 @@ fn put(
 }
 
 fn send_put(req: ureq::Request, bytes: &[u8]) -> Result<String, String> {
-    let resp = req
-        .send_bytes(bytes)
-        .map_err(|e| format!("upload failed: {e}"))?;
+    read_response(req.send_bytes(bytes), "upload failed")
+}
+
+struct CommentsArgs {
+    target: Option<String>,
+    all: bool,
+    quote: Option<String>,
+    body: Option<String>,
+    prefix: Option<String>,
+    suffix: Option<String>,
+    reply: Option<String>,
+    resolve: Option<String>,
+    reopen: Option<String>,
+    by: Option<String>,
+}
+
+fn comments(args: CommentsArgs) -> Result<(), String> {
+    let cfg = require_config()?;
+    let base = cfg.cli_url().trim_end_matches('/').to_string();
+    let auth = format!("Bearer {}", cfg.token);
+    let writing = args.quote.is_some()
+        || args.reply.is_some()
+        || args.resolve.is_some()
+        || args.reopen.is_some();
+    if !writing {
+        let url = if let Some(target) = args.target.as_deref() {
+            let (project, slug) = split_target(target)?;
+            format!("{base}/d/{project}/{slug}/comments")
+        } else if args.all {
+            format!("{base}/api/comments?status=all")
+        } else {
+            format!("{base}/api/comments")
+        };
+        return print_call(ureq::get(&url).set("Authorization", &auth).call());
+    }
+    let target = args
+        .target
+        .as_deref()
+        .ok_or_else(|| "pass project/slug for this comment".to_string())?;
+    let (project, slug) = split_target(target)?;
+    let root = format!("{base}/d/{project}/{slug}/comments");
+    let author = args
+        .by
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(encode_header_value);
+    let post = |url: &str| {
+        let mut req = ureq::post(url)
+            .set("Authorization", &auth)
+            .set("Content-Type", "application/json");
+        if let Some(by) = author.as_deref() {
+            req = req.set("X-Gist-Author", by);
+        }
+        req
+    };
+    if let Some(id) = args.resolve.as_deref() {
+        let id = validate_comment_id(id)?;
+        return print_call(post(&format!("{root}/{id}/resolve")).send_string("{}"));
+    }
+    if let Some(id) = args.reopen.as_deref() {
+        let id = validate_comment_id(id)?;
+        return print_call(post(&format!("{root}/{id}/reopen")).send_string("{}"));
+    }
+    if let Some(id) = args.reply.as_deref() {
+        let id = validate_comment_id(id)?;
+        let body = args
+            .body
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "pass --body with --reply".to_string())?;
+        let payload = serde_json::json!({ "body": body });
+        return print_call(post(&format!("{root}/{id}")).send_string(&payload.to_string()));
+    }
+    let quote = args
+        .quote
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "pass --quote and --body to add a comment".to_string())?;
+    let body = args
+        .body
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "pass --body with --quote".to_string())?;
+    let payload = serde_json::json!({
+        "quote": quote,
+        "prefix": args.prefix.unwrap_or_default(),
+        "suffix": args.suffix.unwrap_or_default(),
+        "body": body,
+    });
+    print_call(post(&root).send_string(&payload.to_string()))
+}
+
+fn split_target(target: &str) -> Result<(String, String), String> {
+    let target = target.trim().trim_matches('/');
+    let (project, slug) = target.split_once('/').unwrap_or((
+        crate::store::DEFAULT_PROJECT,
+        target,
+    ));
+    Store::validate_project(project).map_err(|_| format!("invalid project '{project}'"))?;
+    let slug = Store::normalize_slug(slug)
+        .ok_or_else(|| format!("invalid slug '{slug}'"))?;
+    Ok((project.to_string(), slug))
+}
+
+fn validate_comment_id(id: &str) -> Result<String, String> {
+    let id = id.trim();
+    if id.is_empty()
+        || id.len() > 64
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+    {
+        return Err(format!("invalid comment id '{id}'"));
+    }
+    Ok(id.to_string())
+}
+
+fn read_response(
+    result: Result<ureq::Response, ureq::Error>,
+    label: &str,
+) -> Result<String, String> {
+    let resp = match result {
+        Ok(resp) => resp,
+        Err(ureq::Error::Status(code, resp)) => {
+            let mut body = String::new();
+            let _ = resp.into_reader().read_to_string(&mut body);
+            return Err(format!("server {code}: {}", body.trim()));
+        }
+        Err(e) => return Err(format!("{label}: {e}")),
+    };
     let status = resp.status();
     let mut body = String::new();
     resp.into_reader()
@@ -191,16 +377,22 @@ fn send_put(req: ureq::Request, bytes: &[u8]) -> Result<String, String> {
     Ok(body)
 }
 
+fn print_call(result: Result<ureq::Response, ureq::Error>) -> Result<(), String> {
+    let body = read_response(result, "request failed")?;
+    if !body.is_empty() {
+        println!("{body}");
+    }
+    Ok(())
+}
+
 fn list() -> Result<(), String> {
     let cfg = require_config()?;
-    let resp = ureq::get(&format!("{}/api/docs", cfg.cli_url()))
-        .set("Authorization", &format!("Bearer {}", cfg.token))
-        .call()
-        .map_err(|e| format!("list failed: {e}"))?;
-    let mut body = String::new();
-    resp.into_reader()
-        .read_to_string(&mut body)
-        .map_err(|e| e.to_string())?;
+    let body = read_response(
+        ureq::get(&format!("{}/api/docs", cfg.cli_url()))
+            .set("Authorization", &format!("Bearer {}", cfg.token))
+            .call(),
+        "list failed",
+    )?;
     println!("{body}");
     Ok(())
 }
@@ -303,5 +495,22 @@ mod tests {
             encode_header_value("Tiếng Việt"),
             "Ti%E1%BA%BFng Vi%E1%BB%87t"
         );
+    }
+
+    #[test]
+    fn comment_actions_are_mutually_exclusive() {
+        let err = Cli::try_parse_from([
+            "gist",
+            "comments",
+            "inbox/notes.md",
+            "--quote",
+            "hello",
+            "--resolve",
+            "c12345678",
+        ])
+        .unwrap_err();
+        assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+        assert!(validate_comment_id("c1234abcd").is_ok());
+        assert!(validate_comment_id("../etc").is_err());
     }
 }

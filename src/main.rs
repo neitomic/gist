@@ -1,6 +1,8 @@
 mod agents;
 mod auth;
+mod blocks;
 mod cli;
+mod comments;
 mod config;
 mod highlight;
 mod media;
@@ -10,7 +12,7 @@ mod render;
 mod service;
 mod store;
 
-use auth::{extract_from_headers, Authed, Token};
+use auth::{Authed, Token};
 use axum::{
     body::Body,
     extract::{DefaultBodyLimit, Multipart, Path, Query, State},
@@ -26,9 +28,12 @@ use clap::Parser;
 use render::{render_document, view_kind, Kind, Rendered, View};
 use serde::Deserialize;
 use std::{
+    collections::{HashMap, VecDeque},
     io::{ErrorKind, Write},
     net::SocketAddr,
     path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Instant,
 };
 use store::{
     content_type_from_filename, guess_content_type, guess_title, Store, StoreError, DEFAULT_PROJECT,
@@ -40,6 +45,56 @@ use tracing::{info, warn};
 
 const DEFAULT_MAX_BYTES: usize = 8 * 1024 * 1024;
 const COOKIE_MAX_AGE: Duration = Duration::days(400);
+const LOGIN_WINDOW: std::time::Duration = std::time::Duration::from_secs(300);
+const LOGIN_MAX_PER_KEY: usize = 10;
+const LOGIN_MAX_GLOBAL: usize = 30;
+
+#[derive(Default)]
+struct LoginLimiter {
+    per_key: HashMap<String, VecDeque<Instant>>,
+    global: VecDeque<Instant>,
+}
+
+impl LoginLimiter {
+    fn prune(&mut self, now: Instant) {
+        while self
+            .global
+            .front()
+            .is_some_and(|t| now.duration_since(*t) > LOGIN_WINDOW)
+        {
+            self.global.pop_front();
+        }
+        self.per_key.retain(|_, q| {
+            while q
+                .front()
+                .is_some_and(|t| now.duration_since(*t) > LOGIN_WINDOW)
+            {
+                q.pop_front();
+            }
+            !q.is_empty()
+        });
+    }
+
+    fn is_limited(&mut self, key: &str, now: Instant) -> bool {
+        self.prune(now);
+        if self.global.len() >= LOGIN_MAX_GLOBAL {
+            return true;
+        }
+        self.per_key
+            .get(key)
+            .is_some_and(|q| q.len() >= LOGIN_MAX_PER_KEY)
+    }
+
+    fn record_failure(&mut self, key: &str, now: Instant) {
+        self.prune(now);
+        self.global.push_back(now);
+        self.per_key.entry(key.to_string()).or_default().push_back(now);
+    }
+
+    fn clear_key(&mut self, key: &str) {
+        self.per_key.remove(key);
+    }
+}
 
 #[derive(Clone)]
 struct App {
@@ -47,6 +102,7 @@ struct App {
     token: Token,
     max_bytes: usize,
     public_base: Option<String>,
+    login_limiter: Arc<Mutex<LoginLimiter>>,
 }
 
 impl axum::extract::FromRef<App> for Token {
@@ -112,6 +168,7 @@ async fn serve(assume_yes: bool) {
         token: Token(token.clone()),
         max_bytes,
         public_base,
+        login_limiter: Arc::new(Mutex::new(LoginLimiter::default())),
     };
 
     let router = router(app.clone());
@@ -143,7 +200,7 @@ fn router(app: App) -> Router {
         .route("/agent.md", get(agent_markdown))
         .route("/", get(home))
         .route("/login", get(login_get).post(login_post))
-        .route("/logout", get(logout))
+        .route("/logout", post(logout))
         .route("/new", get(new_get))
         .route("/static/doc.js", get(doc_js))
         .route("/static/theme.js", get(theme_js))
@@ -157,11 +214,28 @@ fn router(app: App) -> Router {
         .route("/d/{project}/{slug}/raw", get(raw_doc_p))
         .route("/d/{project}/{slug}/pdf", get(pdf_doc_p))
         .route("/d/{project}/{slug}/delete", post(delete_doc_p))
+        .route(
+            "/d/{project}/{slug}/comments",
+            get(comments_get).post(comments_post),
+        )
+        .route(
+            "/d/{project}/{slug}/comments/{id}",
+            post(comments_reply).delete(comments_delete),
+        )
+        .route(
+            "/d/{project}/{slug}/comments/{id}/resolve",
+            post(comments_resolve),
+        )
+        .route(
+            "/d/{project}/{slug}/comments/{id}/reopen",
+            post(comments_reopen),
+        )
         .route("/d/{project}/{slug}/media", get(list_media))
         .route(
             "/d/{project}/{slug}/media/{*path}",
             get(get_media).put(put_media).delete(delete_media),
         )
+        .route("/api/comments", get(api_comments))
         .route("/api/docs", get(api_list).post(api_create))
         .route(
             "/api/docs/{slug}",
@@ -193,12 +267,12 @@ async fn security_headers(req: Request<Body>, next: Next) -> Response {
         header::HeaderName::from_static("referrer-policy"),
         HeaderValue::from_static("no-referrer"),
     );
-    h.insert(
-        header::HeaderName::from_static("content-security-policy"),
-        HeaderValue::from_static(
-            "default-src 'self'; img-src 'self' data: https:; style-src 'unsafe-inline'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'; object-src 'self'; base-uri 'none'; frame-ancestors 'none'",
-        ),
-    );
+    h.entry(header::HeaderName::from_static("content-security-policy"))
+        .or_insert_with(|| {
+            HeaderValue::from_static(
+                "default-src 'self'; img-src 'self' data: https:; style-src 'unsafe-inline'; script-src 'self' https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js 'wasm-unsafe-eval'; object-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+            )
+        });
     h.insert(
         header::HeaderName::from_static("permissions-policy"),
         HeaderValue::from_static("camera=(), microphone=(), geolocation=()"),
@@ -368,6 +442,14 @@ async fn agent_card(State(app): State<App>, headers: HeaderMap) -> impl IntoResp
             "path": "/d/{project}/{slug}/media/{path}",
             "note": "image, audio, or video referenced by a relative path in the page"
         },
+        "comments": {
+            "list": { "method": "GET", "path": "/d/{project}/{slug}/comments" },
+            "inbox": { "method": "GET", "path": "/api/comments" },
+            "create": { "method": "POST", "path": "/d/{project}/{slug}/comments" },
+            "reply": { "method": "POST", "path": "/d/{project}/{slug}/comments/{id}" },
+            "resolve": { "method": "POST", "path": "/d/{project}/{slug}/comments/{id}/resolve" },
+            "cli": "gist comments"
+        },
         "list": { "method": "GET", "path": "/api/docs" },
         "docs": "/agent.md"
     }))
@@ -393,6 +475,7 @@ struct BrowseQuery {
     q: Option<String>,
     kind: Option<String>,
     project: Option<String>,
+    comments: Option<String>,
 }
 
 async fn home(
@@ -412,34 +495,70 @@ async fn home(
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
+            let open_only = query.comments.as_deref() == Some("open");
             let q_lower = q.to_ascii_lowercase();
-            let mut projects: Vec<String> = Vec::new();
+
+            let all_counts = comments::open_counts(&app.store, &all).await;
+            let total_open_comments: usize = all_counts.iter().sum();
+
+            let mut project_counts: Vec<(String, usize)> = Vec::new();
+            let mut present_kinds: Vec<Kind> = Vec::new();
             for d in &all {
-                if !projects.iter().any(|p| p == &d.project) {
-                    projects.push(d.project.clone());
+                if let Some((_, n)) = project_counts.iter_mut().find(|(p, _)| p == &d.project) {
+                    *n += 1;
+                } else {
+                    project_counts.push((d.project.clone(), 1));
+                }
+                let k = view_kind(&d.content_type, &d.slug);
+                if !present_kinds.contains(&k) {
+                    present_kinds.push(k);
                 }
             }
-            projects.sort();
-            let shown: Vec<_> = all
-                .iter()
-                .filter(|d| {
-                    if project.is_some_and(|want| d.project != want) {
-                        return false;
-                    }
-                    let k = view_kind(&d.content_type, &d.slug);
-                    if kind.is_some_and(|want| k != want) {
-                        return false;
-                    }
-                    if q_lower.is_empty() {
-                        return true;
-                    }
-                    d.title.to_ascii_lowercase().contains(&q_lower)
-                        || d.slug.to_ascii_lowercase().contains(&q_lower)
-                        || d.project.to_ascii_lowercase().contains(&q_lower)
-                })
-                .cloned()
-                .collect();
-            Html(pages::index(&shown, q, kind, project, &projects, all.len())).into_response()
+            project_counts.sort_by(|a, b| a.0.cmp(&b.0));
+            present_kinds.sort_by_key(|k| {
+                Kind::FILTERS
+                    .iter()
+                    .position(|x| x == k)
+                    .unwrap_or(usize::MAX)
+            });
+
+            let mut shown = Vec::new();
+            let mut shown_counts = Vec::new();
+            for (d, open) in all.iter().zip(all_counts.iter().copied()) {
+                if project.is_some_and(|want| d.project != want) {
+                    continue;
+                }
+                let k = view_kind(&d.content_type, &d.slug);
+                if kind.is_some_and(|want| k != want) {
+                    continue;
+                }
+                if open_only && open == 0 {
+                    continue;
+                }
+                if !q_lower.is_empty()
+                    && !d.title.to_ascii_lowercase().contains(&q_lower)
+                    && !d.slug.to_ascii_lowercase().contains(&q_lower)
+                    && !d.project.to_ascii_lowercase().contains(&q_lower)
+                {
+                    continue;
+                }
+                shown.push(d.clone());
+                shown_counts.push(open);
+            }
+
+            Html(pages::index(&pages::IndexView {
+                docs: &shown,
+                q,
+                kind,
+                project,
+                projects: &project_counts,
+                kinds: &present_kinds,
+                total: all.len(),
+                open_comments: &shown_counts,
+                total_open_comments,
+                open_only,
+            }))
+            .into_response()
         }
         Err(e) => {
             warn!("list failed: {e}");
@@ -477,22 +596,89 @@ async fn login_post(
     Form(form): Form<LoginForm>,
 ) -> Response {
     let next = safe_next(form.next.as_deref());
-    if !app.token.matches(form.token.trim()) {
-        return Html(pages::login(
-            Some("That token is not accepted."),
-            Some(next.as_str()),
-        ))
-        .into_response();
+    let key = login_client_key(&headers);
+    let now = Instant::now();
+    {
+        let mut limiter = app
+            .login_limiter
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if limiter.is_limited(&key, now) {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                Html(pages::login(
+                    Some("Too many failed attempts. Wait a few minutes and try again."),
+                    Some(next.as_str()),
+                )),
+            )
+                .into_response();
+        }
     }
-    set_cookie_and_redirect(&app, &headers, form.token.trim(), &next)
+    if !app.token.matches(form.token.trim()) {
+        let mut limiter = app
+            .login_limiter
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        limiter.record_failure(&key, now);
+        return (
+            StatusCode::UNAUTHORIZED,
+            Html(pages::login(
+                Some("That token is not accepted."),
+                Some(next.as_str()),
+            )),
+        )
+            .into_response();
+    }
+    {
+        let mut limiter = app
+            .login_limiter
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        limiter.clear_key(&key);
+    }
+    set_cookie_and_redirect(&app, &headers, &next)
 }
 
-async fn logout() -> Response {
+fn login_client_key(headers: &HeaderMap) -> String {
+    if let Some(ip) = headers
+        .get("x-real-ip")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return ip.to_string();
+    }
+    if let Some(ip) = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return ip.to_string();
+    }
+    "direct".to_string()
+}
+
+fn is_https(app: &App, headers: &HeaderMap) -> bool {
+    app.public_base
+        .as_deref()
+        .is_some_and(|u| u.starts_with("https://"))
+        || headers
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.eq_ignore_ascii_case("https"))
+}
+
+async fn logout(State(app): State<App>, headers: HeaderMap) -> Response {
     let mut cookie = Cookie::new(Token::cookie_name(), "");
     cookie.set_path("/");
     cookie.set_http_only(true);
     cookie.set_same_site(SameSite::Lax);
     cookie.set_max_age(Duration::ZERO);
+    if is_https(&app, &headers) {
+        cookie.set_secure(true);
+    }
     let mut res = Redirect::to("/login").into_response();
     res.headers_mut().insert(
         header::SET_COOKIE,
@@ -569,6 +755,10 @@ async fn save_doc(
                     return store_error(e);
                 }
             }
+            let comments = match anchors_after_put(&app, &meta, &body).await {
+                Ok(comments) => comments,
+                Err(e) => return comment_error(e),
+            };
             let url = public_doc_url(&app, &headers, &meta);
             (
                 StatusCode::CREATED,
@@ -581,12 +771,39 @@ async fn save_doc(
                     "url": url,
                     "raw_url": format!("{url}/raw"),
                     "updated": meta.updated.format(&Rfc3339).unwrap_or_default(),
+                    "comments": comments,
                 })),
             )
                 .into_response()
         }
         Err(e) => store_error(e),
     }
+}
+
+async fn anchors_after_put(
+    app: &App,
+    meta: &store::Meta,
+    body: &[u8],
+) -> Result<Vec<serde_json::Value>, comments::CommentError> {
+    let kind = view_kind(&meta.content_type, &meta.slug);
+    if !comments::commentable(kind) {
+        return Ok(Vec::new());
+    }
+    let media = format!("{}/media", meta.href());
+    let page = comments::prepare(
+        &app.store,
+        &meta.project,
+        &meta.slug,
+        kind,
+        body,
+        Some(&media),
+    )
+    .await?;
+    Ok(page
+        .comments
+        .iter()
+        .map(|c| serde_json::json!({ "id": c.id, "anchor": c.anchor }))
+        .collect())
 }
 
 async fn api_create(
@@ -737,6 +954,10 @@ async fn create_multipart(
                     return store_error(e);
                 }
             }
+            let comments = match anchors_after_put(&app, &meta, &body).await {
+                Ok(comments) => comments,
+                Err(e) => return comment_error(e),
+            };
             if wants_html(&headers) {
                 Redirect::to(&meta.href()).into_response()
             } else {
@@ -747,7 +968,8 @@ async fn create_multipart(
                         "project": meta.project,
                         "slug": meta.slug,
                         "title": meta.title,
-                        "url": url
+                        "url": url,
+                        "comments": comments,
                     })),
                 )
                     .into_response()
@@ -795,9 +1017,43 @@ async fn show_doc(app: App, project: String, slug: String, headers: HeaderMap) -
     };
     let kind = view_kind(&meta.content_type, &meta.slug);
     let media_prefix = format!("{}/media", meta.href());
-    let rendered = match render_document(kind, &body, Some(&media_prefix)) {
-        View::Html(html) => html,
-        View::Binary => Rendered::default(),
+    let notes_json;
+    let notes_open;
+    let rendered = if comments::commentable(kind) {
+        match comments::prepare(
+            &app.store,
+            &project,
+            &slug,
+            kind,
+            &body,
+            Some(&media_prefix),
+        )
+        .await
+        {
+            Ok(page) => {
+                notes_open = page.comments.iter().filter(|c| !c.resolved).count();
+                notes_json = comments::script_json(&serde_json::json!({
+                    "comments": page.comments
+                }));
+                page.rendered
+            }
+            Err(e) => return comment_error(e),
+        }
+    } else {
+        notes_open = 0;
+        notes_json = String::new();
+        match render_document(kind, &body, Some(&media_prefix)) {
+            View::Html(html) => html,
+            View::Binary => Rendered::default(),
+        }
+    };
+    let notes = if comments::commentable(kind) {
+        Some(pages::NotesEmbed {
+            json: &notes_json,
+            open: notes_open,
+        })
+    } else {
+        None
     };
     let docs = app.store.list().await.unwrap_or_default();
     let same: Vec<_> = docs
@@ -809,7 +1065,228 @@ async fn show_doc(app: App, project: String, slug: String, headers: HeaderMap) -
         .position(|d| d.slug == meta.slug && d.project == meta.project);
     let newer = idx.and_then(|i| i.checked_sub(1).and_then(|j| same.get(j)));
     let older = idx.and_then(|i| same.get(i + 1));
-    Html(pages::document(&meta, kind, &rendered, newer, older)).into_response()
+    Html(pages::document(&meta, kind, &rendered, newer, older, notes)).into_response()
+}
+
+#[derive(Deserialize)]
+struct CommentBody {
+    #[serde(default)]
+    quote: String,
+    #[serde(default)]
+    prefix: String,
+    #[serde(default)]
+    suffix: String,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    block: Option<String>,
+    #[serde(default)]
+    by: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ReplyBody {
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    by: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct CommentListQuery {
+    status: Option<String>,
+}
+
+async fn comments_get(
+    State(app): State<App>,
+    Authed: Authed,
+    Path((project, slug)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let (meta, body) = match load_for_comment(&app, &project, &slug).await {
+        Ok(pair) => pair,
+        Err(res) => return res,
+    };
+    match comments::list_doc(&app.store, &meta, &body, &origin(&app, &headers)).await {
+        Ok(list) => Json(serde_json::json!({ "comments": list })).into_response(),
+        Err(e) => comment_error(e),
+    }
+}
+
+async fn comments_post(
+    State(app): State<App>,
+    Authed: Authed,
+    Path((project, slug)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(form): Json<CommentBody>,
+) -> Response {
+    let (meta, body) = match load_for_comment(&app, &project, &slug).await {
+        Ok(pair) => pair,
+        Err(res) => return res,
+    };
+    let by = author_from(&headers, form.by.as_deref());
+    let note = comments::NewNote {
+        quote: form.quote,
+        prefix: form.prefix,
+        suffix: form.suffix,
+        body: form.body,
+        by,
+        block: form.block,
+    };
+    match comments::create(
+        &app.store,
+        &meta,
+        &body,
+        note,
+        &origin(&app, &headers),
+    )
+    .await
+    {
+        Ok(comment) => (StatusCode::CREATED, Json(comment)).into_response(),
+        Err(e) => comment_error(e),
+    }
+}
+
+async fn comments_reply(
+    State(app): State<App>,
+    Authed: Authed,
+    Path((project, slug, id)): Path<(String, String, String)>,
+    headers: HeaderMap,
+    Json(form): Json<ReplyBody>,
+) -> Response {
+    let meta = match load_meta_for_comment(&app, &project, &slug).await {
+        Ok(meta) => meta,
+        Err(res) => return res,
+    };
+    let by = author_from(&headers, form.by.as_deref());
+    match comments::reply(
+        &app.store,
+        &meta,
+        &id,
+        &form.body,
+        &by,
+        &origin(&app, &headers),
+    )
+    .await
+    {
+        Ok(comment) => Json(comment).into_response(),
+        Err(e) => comment_error(e),
+    }
+}
+
+async fn comments_resolve(
+    State(app): State<App>,
+    Authed: Authed,
+    Path((project, slug, id)): Path<(String, String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    set_comment_resolved(app, project, slug, id, true, headers).await
+}
+
+async fn comments_reopen(
+    State(app): State<App>,
+    Authed: Authed,
+    Path((project, slug, id)): Path<(String, String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    set_comment_resolved(app, project, slug, id, false, headers).await
+}
+
+async fn set_comment_resolved(
+    app: App,
+    project: String,
+    slug: String,
+    id: String,
+    resolved: bool,
+    headers: HeaderMap,
+) -> Response {
+    let meta = match load_meta_for_comment(&app, &project, &slug).await {
+        Ok(meta) => meta,
+        Err(res) => return res,
+    };
+    match comments::set_resolved(
+        &app.store,
+        &meta,
+        &id,
+        resolved,
+        &origin(&app, &headers),
+    )
+    .await
+    {
+        Ok(comment) => Json(comment).into_response(),
+        Err(e) => comment_error(e),
+    }
+}
+
+async fn comments_delete(
+    State(app): State<App>,
+    Authed: Authed,
+    Path((project, slug, id)): Path<(String, String, String)>,
+) -> Response {
+    let meta = match load_meta_for_comment(&app, &project, &slug).await {
+        Ok(meta) => meta,
+        Err(res) => return res,
+    };
+    match comments::delete_comment(&app.store, &meta, &id).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => comment_error(e),
+    }
+}
+
+async fn api_comments(
+    State(app): State<App>,
+    Authed: Authed,
+    headers: HeaderMap,
+    Query(query): Query<CommentListQuery>,
+) -> Response {
+    let open_only = query.status.as_deref().unwrap_or("open") != "all";
+    match comments::list_inbox(&app.store, &origin(&app, &headers), open_only).await {
+        Ok(list) => Json(serde_json::json!({ "comments": list })).into_response(),
+        Err(e) => comment_error(e),
+    }
+}
+
+async fn load_meta_for_comment(
+    app: &App,
+    project: &str,
+    slug: &str,
+) -> Result<store::Meta, Response> {
+    let Some(project) = checked_project(project) else {
+        return Err((StatusCode::BAD_REQUEST, "invalid project or slug").into_response());
+    };
+    let Some(slug) = checked_slug(slug) else {
+        return Err((StatusCode::BAD_REQUEST, "invalid project or slug").into_response());
+    };
+    match app.store.get_meta(&project, &slug).await {
+        Ok(meta) => Ok(meta),
+        Err(e) => Err(store_error(e)),
+    }
+}
+
+async fn load_for_comment(
+    app: &App,
+    project: &str,
+    slug: &str,
+) -> Result<(store::Meta, Vec<u8>), Response> {
+    let meta = load_meta_for_comment(app, project, slug).await?;
+    let body = match app.store.get_content(&meta.project, &meta.slug).await {
+        Ok(body) => body,
+        Err(e) => return Err(store_error(e)),
+    };
+    Ok((meta, body))
+}
+
+fn author_from(headers: &HeaderMap, body_by: Option<&str>) -> String {
+    let header = headers.get("x-gist-author").and_then(header_text);
+    comments::clean_author(header.as_deref().or(body_by))
+}
+
+fn comment_error(e: comments::CommentError) -> Response {
+    match e {
+        comments::CommentError::NotFound => StatusCode::NOT_FOUND.into_response(),
+        comments::CommentError::Bad(msg) => (StatusCode::BAD_REQUEST, msg).into_response(),
+        comments::CommentError::Store(e) => store_error(e),
+    }
 }
 
 async fn raw_doc(State(app): State<App>, Authed: Authed, Path(slug): Path<String>) -> Response {
@@ -1036,8 +1513,8 @@ async fn delete_media(
 }
 
 fn media_response(rel: &str, bytes: Vec<u8>) -> Response {
-    // SVG stays an image so <img> can draw it. The page CSP blocks inline
-    // script if the file is opened on its own.
+    // SVG stays an image so <img> can draw it. Sandbox CSP blocks all scripts
+    // and places standalone openings into an opaque origin.
     let ct = content_type_from_filename(rel);
     let name = rel
         .rsplit('/')
@@ -1057,6 +1534,12 @@ fn media_response(rel: &str, bytes: Vec<u8>) -> Response {
     res.headers_mut().insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
+    );
+    res.headers_mut().insert(
+        header::HeaderName::from_static("content-security-policy"),
+        HeaderValue::from_static(
+            "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+        ),
     );
     res.headers_mut().insert(
         header::CACHE_CONTROL,
@@ -1137,7 +1620,7 @@ async fn json_meta(app: App, project: &str, slug: &str) -> Response {
 }
 
 fn authed(app: &App, headers: &HeaderMap) -> bool {
-    extract_from_headers(headers).is_some_and(|got| app.token.matches(&got))
+    app.token.matches_headers(headers)
 }
 
 fn redirect_to_login(next: &str) -> Response {
@@ -1180,22 +1663,14 @@ fn urlenc(s: &str) -> String {
     out
 }
 
-fn set_cookie_and_redirect(app: &App, headers: &HeaderMap, token: &str, to: &str) -> Response {
-    let mut cookie = Cookie::new(Token::cookie_name(), token.to_string());
+fn set_cookie_and_redirect(app: &App, headers: &HeaderMap, to: &str) -> Response {
+    let mut cookie = Cookie::new(Token::cookie_name(), app.token.cookie_value());
     cookie.set_path("/");
     cookie.set_http_only(true);
     cookie.set_same_site(SameSite::Lax);
     cookie.set_max_age(COOKIE_MAX_AGE);
     cookie.set_expires(OffsetDateTime::now_utc() + COOKIE_MAX_AGE);
-    let https = app
-        .public_base
-        .as_deref()
-        .is_some_and(|u| u.starts_with("https://"))
-        || headers
-            .get("x-forwarded-proto")
-            .and_then(|v| v.to_str().ok())
-            == Some("https");
-    if https {
+    if is_https(app, headers) {
         cookie.set_secure(true);
     }
     let mut res = Redirect::to(to).into_response();
@@ -1213,12 +1688,25 @@ fn origin(app: &App, headers: &HeaderMap) -> String {
     let host = headers
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|h| is_safe_host(h))
         .unwrap_or("localhost");
-    let proto = headers
+    let proto = match headers
         .get("x-forwarded-proto")
         .and_then(|v| v.to_str().ok())
-        .unwrap_or("http");
+        .map(str::trim)
+    {
+        Some(p) if p.eq_ignore_ascii_case("https") => "https",
+        _ => "http",
+    };
     format!("{proto}://{host}")
+}
+
+fn is_safe_host(h: &str) -> bool {
+    !h.is_empty()
+        && h.len() <= 255
+        && h.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'[' | b']'))
 }
 
 fn public_doc_url(app: &App, headers: &HeaderMap, meta: &store::Meta) -> String {
@@ -1366,6 +1854,7 @@ mod tests {
             token: Token("test-token-16chars".into()),
             max_bytes: 64 * 1024,
             public_base: Some("http://gist.test".into()),
+            login_limiter: Arc::new(Mutex::new(LoginLimiter::default())),
         })
     }
 
@@ -1464,6 +1953,10 @@ mod tests {
         assert!(js.contains("gist-width"));
         assert!(js.contains("data-width"));
         assert!(js.contains("wirePageWidth"));
+        assert!(js.contains("wireComments"));
+        assert!(js.contains("gist-comments"));
+        assert!(js.contains("data-block"));
+        assert!(js.contains("KeyM"));
     }
 
     #[tokio::test]
@@ -1953,5 +2446,372 @@ mod tests {
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn comments_follow_a_rewritten_passage() {
+        let dir = std::env::temp_dir().join(format!("gist-test-{}", nanoid::nanoid!(6)));
+        let app = test_app(dir.clone());
+        let auth = "Bearer test-token-16chars";
+        let put = |app: Router, body: &'static str| {
+            app.oneshot(
+                axum::http::Request::builder()
+                    .method("PUT")
+                    .uri("/d/inbox/notes.md")
+                    .header("authorization", auth)
+                    .header("content-type", "text/markdown")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+        };
+        let res = put(
+            app.clone(),
+            "# Notes\n\nThe screenshots are 1600×1000.\n\nShip it Friday.\n",
+        )
+        .await
+        .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let created = body_string(res).await;
+        assert!(created.contains("\"comments\""));
+
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/d/inbox/notes.md/comments")
+                    .header("authorization", auth)
+                    .header("content-type", "application/json")
+                    .header("x-gist-author", "ada")
+                    .body(Body::from(
+                        r#"{"quote":"1600×1000","prefix":"are ","suffix":".","body":"These look stale."}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let posted = body_string(res).await;
+        assert!(posted.contains("\"anchor\":\"matched\""), "{posted}");
+        assert!(posted.contains("ada"), "{posted}");
+        let id = posted
+            .split("\"id\":\"")
+            .nth(1)
+            .and_then(|s| s.split('"').next())
+            .unwrap()
+            .to_string();
+
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/d/inbox/notes.md")
+                    .header("authorization", auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let html = body_string(res).await;
+        assert!(html.contains("data-block="));
+        assert!(html.contains("id=\"doc-comments\""));
+        assert!(html.contains("1600×1000"));
+        assert!(html.contains(&id));
+
+        let res = put(
+            app.clone(),
+            "# Notes\n\nThe screenshots are 1920×1080.\n\nShip it Friday.\n",
+        )
+        .await
+        .unwrap();
+        let rewritten = body_string(res).await;
+        assert!(
+            rewritten.contains("\"anchor\":\"changed\""),
+            "{rewritten}"
+        );
+
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri(format!("/d/inbox/notes.md/comments/{id}"))
+                    .header("authorization", auth)
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"body":"Updated the size."}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let replied = body_string(res).await;
+        assert!(replied.contains("Updated the size."));
+
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri(format!("/d/inbox/notes.md/comments/{id}/resolve"))
+                    .header("authorization", auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(body_string(res).await.contains("\"resolved\":true"));
+
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/api/comments")
+                    .header("authorization", auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let open = body_string(res).await;
+        assert!(!open.contains(&id), "{open}");
+
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri(format!("/d/inbox/notes.md/comments/{id}/reopen"))
+                    .header("authorization", auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let res = put(app.clone(), "# Notes\n\nNothing about pictures.\n").await.unwrap();
+        let lost = body_string(res).await;
+        assert!(lost.contains("\"anchor\":\"lost\""), "{lost}");
+
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/")
+                    .header("authorization", auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let inbox = body_string(res).await;
+        assert!(inbox.contains("open-comments"), "{inbox}");
+
+        let res = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/d/inbox/notes.md/comments")
+                    .header("authorization", auth)
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"quote":"not in the document","body":"nope"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn svg_media_has_sandbox_csp_and_main_csp_pins_mermaid() {
+        let dir = std::env::temp_dir().join(format!("gist-test-{}", nanoid::nanoid!(6)));
+        let app = test_app(dir.clone());
+        let auth = "Bearer test-token-16chars";
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("PUT")
+                    .uri("/d/inbox/notes.md")
+                    .header("authorization", auth)
+                    .header("content-type", "text/markdown")
+                    .body(Body::from("# SVG test"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let main_csp = res
+            .headers()
+            .get("content-security-policy")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(
+            main_csp.contains("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"),
+            "{main_csp}"
+        );
+
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("PUT")
+                    .uri("/d/inbox/notes.md/media/pic.svg")
+                    .header("authorization", auth)
+                    .header("content-type", "image/svg+xml")
+                    .body(Body::from("<svg xmlns='http://www.w3.org/2000/svg'/>"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+
+        let res = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/d/inbox/notes.md/media/pic.svg")
+                    .header("authorization", auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let csp = res
+            .headers()
+            .get("content-security-policy")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(csp.contains("sandbox"), "{csp}");
+        assert!(csp.contains("default-src 'none'"), "{csp}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn login_cookie_is_derived_and_rate_limited_and_logout_is_post() {
+        let dir = std::env::temp_dir().join(format!("gist-test-{}", nanoid::nanoid!(6)));
+        let app = test_app(dir.clone());
+        // Login returns a derived cookie (not the raw token) that authenticates requests.
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/login")
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .body(Body::from("token=test-token-16chars"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let set_cookie = res
+            .headers()
+            .get(header::SET_COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        assert!(set_cookie.contains("gist_token="));
+        assert!(!set_cookie.contains("test-token-16chars"), "{set_cookie}");
+        let pair = set_cookie.split(';').next().unwrap();
+
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/")
+                    .header(header::COOKIE, pair)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        // GET /logout is rejected; POST /logout works.
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/logout")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::METHOD_NOT_ALLOWED);
+
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/logout")
+                    .header("x-forwarded-proto", "https")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(res.status().is_redirection());
+        let cleared = res
+            .headers()
+            .get(header::SET_COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(cleared.contains("Secure"), "{cleared}");
+
+        // Repeated failed logins trigger 429.
+        for _ in 0..LOGIN_MAX_PER_KEY {
+            let res = app
+                .clone()
+                .oneshot(
+                    axum::http::Request::builder()
+                        .method("POST")
+                        .uri("/login")
+                        .header("x-real-ip", "203.0.113.9")
+                        .header("content-type", "application/x-www-form-urlencoded")
+                        .body(Body::from("token=wrong-token-value"))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        }
+        let res = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/login")
+                    .header("x-real-ip", "203.0.113.9")
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .body(Body::from("token=test-token-16chars"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn origin_rejects_spoofed_proto_and_host() {
+        let app = App {
+            store: Store::new(PathBuf::from("data")),
+            token: Token("test-token-16chars".into()),
+            max_bytes: 1024,
+            public_base: None,
+            login_limiter: Arc::new(Mutex::new(LoginLimiter::default())),
+        };
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, HeaderValue::from_static("evil.com/path"));
+        headers.insert(
+            "x-forwarded-proto",
+            HeaderValue::from_static("javascript"),
+        );
+        assert_eq!(origin(&app, &headers), "http://localhost");
     }
 }
