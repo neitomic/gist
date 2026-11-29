@@ -38,20 +38,21 @@ gist env          # print export GIST_URL / GIST_TOKEN for a remote agent
 Teach a coding agent to use the inbox:
 
 ```bash
-gist agents                 # claude + codex + grok, for this machine
+gist agents                 # agents + claude + codex + grok, for this machine
 gist agents claude          # just one
 gist agents --project       # write into this repository instead
 ```
 
-Claude, Codex and Grok all read skills from the same layout, so each gets one file:
+The shared `.agents` skill folder plus Claude, Codex and Grok all read skills from the same layout, so each gets one file:
 
 ```
+~/.agents/skills/gist/SKILL.md
 ~/.claude/skills/gist/SKILL.md
 ~/.codex/skills/gist/SKILL.md
 ~/.grok/skills/gist/SKILL.md
 ```
 
-`--project` writes the same three paths at the top of the current repository, wherever
+`--project` writes the same paths at the top of the current repository, wherever
 in the tree you run it. gist only ever owns `skills/gist/SKILL.md`; it does not touch
 `AGENTS.md`, `CLAUDE.md`, or anything else you wrote. Re-running overwrites just its
 own file.

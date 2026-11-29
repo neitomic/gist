@@ -1,8 +1,9 @@
 //! `gist agents` — write the upload contract where coding agents look for it.
 //!
-//! Claude, Codex and Grok all load skills from `<root>/.<agent>/skills/<name>/SKILL.md`
-//! with the same frontmatter, so one file serves all three. gist owns that file
-//! and never edits an agent's own instructions, such as `AGENTS.md`.
+//! The shared `.agents` directory plus Claude, Codex and Grok all load skills
+//! from `<root>/.<agent>/skills/<name>/SKILL.md` with the same frontmatter, so
+//! one file serves all of them. gist owns that file and never edits an agent's
+//! own instructions, such as `AGENTS.md`.
 
 use std::path::{Path, PathBuf};
 
@@ -10,10 +11,12 @@ const FRONTMATTER: &str = "\
 ---
 name: gist
 description: >
-  Share files and write-ups with the user through their private gist inbox.
-  Use when you have a document to hand over, when the user says \"put this in
-  gist\", \"drop this\", \"share the notes\", or when a markdown/html/json result
-  should be read in the browser instead of pasted into chat.
+  Share files and write-ups with the user through their private gist inbox, and
+  read, reply to, or resolve review comments on gist documents. Use when you
+  have a document to hand over, when the user says \"put this in gist\", \"drop
+  this\", \"share the notes\", \"check comments on gist\", or when a
+  markdown/html/json result should be read in the browser instead of pasted into
+  chat.
 ---
 
 ";
@@ -22,17 +25,24 @@ const BODY: &str = include_str!("agent_skill.md");
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug, clap::ValueEnum)]
 pub enum Target {
+    Agents,
     Claude,
     Codex,
     Grok,
 }
 
 impl Target {
-    pub const ALL: [Target; 3] = [Target::Claude, Target::Codex, Target::Grok];
+    pub const ALL: [Target; 4] = [
+        Target::Agents,
+        Target::Claude,
+        Target::Codex,
+        Target::Grok,
+    ];
 
-    /// Also the agent's dot-directory: `.claude`, `.codex`, `.grok`.
+    /// Also the agent's dot-directory: `.agents`, `.claude`, `.codex`, `.grok`.
     pub fn name(self) -> &'static str {
         match self {
+            Target::Agents => "agents",
             Target::Claude => "claude",
             Target::Codex => "codex",
             Target::Grok => "grok",
@@ -73,6 +83,10 @@ mod tests {
     #[test]
     fn every_agent_gets_its_own_skill_file() {
         let root = Path::new("/r");
+        assert_eq!(
+            Target::Agents.path(root),
+            Path::new("/r/.agents/skills/gist/SKILL.md")
+        );
         assert_eq!(
             Target::Claude.path(root),
             Path::new("/r/.claude/skills/gist/SKILL.md")

@@ -437,10 +437,16 @@ async fn agent_card(State(app): State<App>, headers: HeaderMap) -> impl IntoResp
             "default_project": DEFAULT_PROJECT,
             "overwrite": true
         },
+        "raw": { "method": "GET", "path": "/d/{project}/{slug}/raw" },
+        "pdf": { "method": "GET", "path": "/d/{project}/{slug}/pdf" },
+        "delete": { "method": "DELETE", "path": "/api/docs/{project}/{slug}" },
         "media": {
+            "put": { "method": "PUT", "path": "/d/{project}/{slug}/media/{path}" },
+            "list": { "method": "GET", "path": "/d/{project}/{slug}/media" },
+            "delete": { "method": "DELETE", "path": "/d/{project}/{slug}/media/{path}" },
             "method": "PUT",
             "path": "/d/{project}/{slug}/media/{path}",
-            "note": "image, audio, or video referenced by a relative path in the page"
+            "note": "image, audio, or video referenced by an exact relative path in the page"
         },
         "comments": {
             "list": { "method": "GET", "path": "/d/{project}/{slug}/comments" },
@@ -448,6 +454,8 @@ async fn agent_card(State(app): State<App>, headers: HeaderMap) -> impl IntoResp
             "create": { "method": "POST", "path": "/d/{project}/{slug}/comments" },
             "reply": { "method": "POST", "path": "/d/{project}/{slug}/comments/{id}" },
             "resolve": { "method": "POST", "path": "/d/{project}/{slug}/comments/{id}/resolve" },
+            "reopen": { "method": "POST", "path": "/d/{project}/{slug}/comments/{id}/reopen" },
+            "delete": { "method": "DELETE", "path": "/d/{project}/{slug}/comments/{id}" },
             "cli": "gist comments"
         },
         "list": { "method": "GET", "path": "/api/docs" },
