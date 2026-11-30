@@ -662,6 +662,23 @@ fn media_label(fragment: &str) -> Option<String> {
         };
         let tag = &fragment[i..=gt];
         let tname = tag_name(tag);
+        if tname == "div" {
+            if let Some((s, e, _)) = find_attr_span(tag, "data-diagram-title") {
+                let title = normalize(&decode_entities(&tag[s..e]));
+                if !title.is_empty() {
+                    return Some(title);
+                }
+            }
+        }
+        if tname == "svg" {
+            if let Some((s, e, _)) = find_attr_span(tag, "aria-label") {
+                let label = normalize(&decode_entities(&tag[s..e]));
+                if !label.is_empty() {
+                    return Some(label);
+                }
+            }
+            return Some("diagram".to_string());
+        }
         if matches!(tname.as_str(), "img" | "video" | "audio") {
             if let Some((s, e, _)) = find_attr_span(tag, "alt") {
                 let alt = normalize(&decode_entities(&tag[s..e]));

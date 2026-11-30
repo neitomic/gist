@@ -1386,11 +1386,32 @@ async fn raw_body(app: App, project: String, slug: String) -> Response {
         Err(e) => return store_error(e),
     };
     let mut res = Response::new(Body::from(body));
-    let ct = sanitize_content_type(&meta.content_type);
-    res.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_str(&ct).unwrap_or(HeaderValue::from_static("application/octet-stream")),
-    );
+    let raw_base = meta
+        .content_type
+        .split(';')
+        .next()
+        .unwrap_or(&meta.content_type)
+        .trim();
+    if raw_base.eq_ignore_ascii_case("image/svg+xml") {
+        // Keep SVG renderable in <img> previews while isolating standalone tabs.
+        res.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("image/svg+xml"),
+        );
+        res.headers_mut().insert(
+            header::HeaderName::from_static("content-security-policy"),
+            HeaderValue::from_static(
+                "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; frame-ancestors 'none'",
+            ),
+        );
+    } else {
+        let ct = sanitize_content_type(&meta.content_type);
+        res.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_str(&ct)
+                .unwrap_or(HeaderValue::from_static("application/octet-stream")),
+        );
+    }
     res.headers_mut().insert(
         header::CONTENT_DISPOSITION,
         HeaderValue::from_str(&format!(
@@ -2685,6 +2706,112 @@ mod tests {
             .unwrap_or("");
         assert!(csp.contains("sandbox"), "{csp}");
         assert!(csp.contains("default-src 'none'"), "{csp}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn standalone_svg_raw_is_image_with_sandbox_csp() {
+        let dir = std::env::temp_dir().join(format!("gist-test-{}", nanoid::nanoid!(6)));
+        let app = test_app(dir.clone());
+        let auth = "Bearer test-token-16chars";
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("PUT")
+                    .uri("/d/inbox/arch.svg")
+                    .header("authorization", auth)
+                    .header("content-type", "image/svg+xml")
+                    .body(Body::from("<svg viewBox='0 0 200 100' xmlns='http://www.w3.org/2000/svg'/>"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+
+        let res = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/d/inbox/arch.svg/raw")
+                    .header("authorization", auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let ct = res
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert_eq!(ct, "image/svg+xml");
+        let csp = res
+            .headers()
+            .get("content-security-policy")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(csp.contains("sandbox"), "{csp}");
+        assert!(csp.contains("default-src 'none'"), "{csp}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn inline_svg_diagram_supports_comments_and_survives_rewrite() {
+        let dir = std::env::temp_dir().join(format!("gist-test-{}", nanoid::nanoid!(6)));
+        let app = test_app(dir.clone());
+        let auth = "Bearer test-token-16chars";
+        let doc = "# Design\n\n<svg viewBox=\"0 0 960 480\" role=\"img\"><title>Core Architecture</title><rect width=\"100\" height=\"60\"/></svg>\n";
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("PUT")
+                    .uri("/d/inbox/design.md")
+                    .header("authorization", auth)
+                    .header("content-type", "text/markdown")
+                    .body(Body::from(doc))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/d/inbox/design.md/comments")
+                    .header("authorization", auth)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"quote":"Core Architecture","body":"Add Redis cache node"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let created = body_string(res).await;
+        assert!(created.contains("\"anchor\":\"matched\""), "{created}");
+
+        // View rendered HTML and verify diagram wrapper + data-block stamping.
+        let res = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/d/inbox/design.md")
+                    .header("authorization", auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let page = body_string(res).await;
+        assert!(page.contains("svg-diagram-wrap"), "{page}");
+        assert!(page.contains("data-diagram-title=\"Core Architecture\""), "{page}");
+        assert!(page.contains("data-block=\"b2\""), "{page}");
         let _ = std::fs::remove_dir_all(dir);
     }
 

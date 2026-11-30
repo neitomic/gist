@@ -525,6 +525,10 @@ article.doc .mermaid-wrap {
   background: var(--bg); overflow: hidden; text-align: center; max-width: 100%;
 }
 article.doc .mermaid-wrap svg { max-width: 100%; height: auto; }
+article.doc .eyebrow, article.doc .header-eyebrow {
+  font-family: var(--mono); font-size: 0.72rem; letter-spacing: 0.14em;
+  text-transform: uppercase; color: var(--muted); margin: 0 0 0.45em;
+}
 article.doc pre.mermaid {
   background: transparent; border: 0; padding: 16px; margin: 0; overflow: visible; text-align: left;
 }

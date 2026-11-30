@@ -58,6 +58,7 @@
     addCopyButtons();
     watchToc();
     loadMermaid();
+    wireMermaidZoom();
     wireImageZoom();
     wireComments();
   });
@@ -491,7 +492,14 @@
         e.stopPropagation();
         if (state.expanded) collapseMermaid(state);
         if (openCommentForElement) {
-          var src = (wrap.dataset.mermaidSource || "diagram").slice(0, 120);
+          var titleEl = svg.querySelector("title");
+          var svgLabel =
+            wrap.getAttribute("data-diagram-title") ||
+            (titleEl && titleEl.textContent
+              ? titleEl.textContent.trim().replace(/\s+/g, " ")
+              : "") ||
+            (svg.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ");
+          var src = (wrap.dataset.mermaidSource || svgLabel || "diagram").slice(0, 120);
           openCommentForElement(wrap, src, btnComment.getBoundingClientRect());
         }
       });
@@ -600,7 +608,7 @@
   }
 
   function computeFit(state) {
-    var pad = 8;
+    var pad = 36;
     var availW = Math.max(40, state.viewport.clientWidth - pad);
     var s = availW / state.nat.w;
     if (state.expanded) {

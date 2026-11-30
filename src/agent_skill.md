@@ -36,11 +36,12 @@ curl -fsS -X PUT "$GIST_URL/d/repo-name/topic.md" \
 - Accents are folded (`Tiếng Việt.md` → `tieng-viet.md`); put the real title in `--title` or `X-Title` (plain ASCII or percent-encoded UTF-8).
 - Supported types: Markdown (`text/markdown`), HTML (`text/html`), plain text, JSON, images, PDF.
 
-## Authoring (Markdown, HTML, Mermaid)
+## Authoring (Markdown, HTML, Mermaid, inline SVG)
 
 - **Prefer Markdown** for anything the human will read. Supports GFM tables, task lists, footnotes, GitHub alerts (`> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]`, `> [!CAUTION]`), syntax-highlighted code fences, auto TOC, and fenced ```` ```mermaid ```` diagrams.
 - **HTML** is sanitized with ammonia: `<script>`, `<style>`, and event handlers are stripped (inline styles are stripped except `text-align` on `<th>`/`<td>`). Rely on clean semantic HTML (headings, tables, lists, `<section>`, `<figure>`), not custom CSS/JS.
 - **Client-side Mermaid in HTML**: wrap the diagram in `<div class="mermaid-wrap"><pre class="mermaid">...</pre></div>` so it renders with zoom, pan, expand, and diagram commenting.
+- **Inline SVG diagrams (including `diagram-design`)**: safe static inline `<svg viewBox="...">...</svg>` works directly inside both **Markdown** and **HTML** documents (no separate image file needed). Internal `<defs>`/`<marker>`/`<pattern>` IDs are automatically namespaced per SVG block so multiple diagrams in one document never collide, and each diagram gets the zoom, pan, expand, and comment toolbar automatically. Put a `<title>` inside `<svg>` for clear comment labels. Standalone `.svg` files (`gist put diagram.svg`) also preview directly. Note: `<script>`, `<style>`, `<foreignObject>`, and external `url(...)`/`href` references inside SVG are stripped; for animated `diagram-design` diagrams, use static frames or export SVG/PNG.
 
 ## Pages with media (images, audio, video)
 

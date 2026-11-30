@@ -159,7 +159,7 @@ pub fn render_document(kind: Kind, body: &[u8], media_prefix: Option<&str>) -> V
         )),
         Kind::Html => {
             let text = String::from_utf8_lossy(body);
-            let html = wrap_tables(sanitize(&text, media_prefix));
+            let html = postprocess_svgs(wrap_tables(sanitize(&text, media_prefix)));
             let (html, toc) = extract_html_toc(html);
             let has_mermaid = html.contains("class=\"mermaid\"") || html.contains("class='mermaid'");
             View::Html(Rendered {
@@ -193,16 +193,127 @@ fn md_options() -> Options {
 }
 
 fn render_markdown(text: &str, media_prefix: Option<&str>) -> Rendered {
-    let events: Vec<Event> = Parser::new_ext(text, md_options()).collect();
+    let (prepared, svgs) = extract_markdown_svgs(text);
+    let events: Vec<Event> = Parser::new_ext(&prepared, md_options()).collect();
     let (events, toc, has_mermaid, has_code) = rewrite(events);
     let mut html_out = String::new();
     html::push_html(&mut html_out, events.into_iter());
+    let html_out = restore_markdown_svgs(html_out, &svgs);
     Rendered {
-        html: wrap_tables(sanitize(&html_out, media_prefix)),
+        html: postprocess_svgs(wrap_tables(sanitize(&html_out, media_prefix))),
         toc,
         has_mermaid,
         has_code,
     }
+}
+
+/// Extract raw `<svg ...>...</svg>` blocks outside fenced code blocks before
+/// CommonMark parsing so blank lines and indentation inside multi-line SVGs
+/// are not split into indented code blocks.
+fn extract_markdown_svgs(md: &str) -> (String, Vec<String>) {
+    let lower = md.to_ascii_lowercase();
+    if !lower.contains("<svg") {
+        return (md.to_string(), Vec::new());
+    }
+    let mut out = String::with_capacity(md.len());
+    let mut svgs = Vec::new();
+    let mut fence: Option<(char, usize)> = None;
+    let mut i = 0;
+    while i < md.len() {
+        let line_end = md[i..]
+            .find('\n')
+            .map(|n| i + n + 1)
+            .unwrap_or(md.len());
+        let line = &md[i..line_end];
+        let trimmed = line.trim_start();
+
+        if let Some((fc, flen)) = fence {
+            let run = trimmed.chars().take_while(|&c| c == fc).count();
+            if run >= flen && trimmed[run * fc.len_utf8()..].trim().is_empty() {
+                fence = None;
+            }
+            out.push_str(line);
+            i = line_end;
+            continue;
+        }
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            let fc = trimmed.chars().next().unwrap();
+            let run = trimmed.chars().take_while(|&c| c == fc).count();
+            fence = Some((fc, run));
+            out.push_str(line);
+            i = line_end;
+            continue;
+        }
+
+        let leading_ws = line.len() - trimmed.len();
+        let start = i + leading_ws;
+        if leading_ws < 4 && is_tag_open(&lower, start, "svg") {
+            if let Some(block_end) = find_svg_block_end(md, &lower, start) {
+                let idx = svgs.len();
+                svgs.push(md[start..block_end].to_string());
+                out.push_str(&format!("\n<div data-gist-svg=\"{idx}\"></div>\n"));
+                i = block_end;
+                // Consume trailing whitespace on the closing `</svg>` line.
+                while i < md.len() && matches!(md.as_bytes()[i], b' ' | b'\t' | b'\r') {
+                    i += 1;
+                }
+                if i < md.len() && md.as_bytes()[i] == b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+        }
+
+        out.push_str(line);
+        i = line_end;
+    }
+    (out, svgs)
+}
+
+fn find_svg_block_end(html: &str, lower: &str, start: usize) -> Option<usize> {
+    let open_end = find_tag_end(html, start)?;
+    let self_close = html[start..=open_end]
+        .trim_end_matches('>')
+        .trim_end()
+        .ends_with('/');
+    if self_close {
+        return Some(open_end + 1);
+    }
+    let mut depth: usize = 1;
+    let mut scan = open_end + 1;
+    while scan < html.len() && depth > 0 {
+        let next_lt = html[scan..].find('<').map(|n| scan + n)?;
+        if is_tag_open(lower, next_lt, "svg") {
+            let end = find_tag_end(html, next_lt)?;
+            if !html[next_lt..=end]
+                .trim_end_matches('>')
+                .trim_end()
+                .ends_with('/')
+            {
+                depth += 1;
+            }
+            scan = end + 1;
+        } else if is_tag_close(lower, next_lt, "svg") {
+            let end = find_tag_end(html, next_lt)?;
+            depth -= 1;
+            scan = end + 1;
+        } else {
+            scan = next_lt + 1;
+        }
+    }
+    if depth == 0 {
+        Some(scan)
+    } else {
+        None
+    }
+}
+
+fn restore_markdown_svgs(mut html: String, svgs: &[String]) -> String {
+    for (idx, svg) in svgs.iter().enumerate() {
+        let token = format!("<div data-gist-svg=\"{idx}\"></div>");
+        html = html.replacen(&token, svg, 1);
+    }
+    html
 }
 
 fn rewrite<'a>(mut events: Vec<Event<'a>>) -> (Vec<Event<'a>>, Vec<TocItem>, bool, bool) {
@@ -352,13 +463,151 @@ fn unique_id(used: &mut HashMap<String, u32>, id: String) -> String {
     }
 }
 
+const SVG_TAGS: &[&str] = &[
+    "svg",
+    "g",
+    "defs",
+    "symbol",
+    "use",
+    "title",
+    "desc",
+    "marker",
+    "pattern",
+    "mask",
+    "linearGradient",
+    "radialGradient",
+    "stop",
+    "clipPath",
+    "filter",
+    "feBlend",
+    "feColorMatrix",
+    "feComponentTransfer",
+    "feComposite",
+    "feConvolveMatrix",
+    "feDiffuseLighting",
+    "feDisplacementMap",
+    "feDistantLight",
+    "feDropShadow",
+    "feFlood",
+    "feFuncA",
+    "feFuncB",
+    "feFuncG",
+    "feFuncR",
+    "feGaussianBlur",
+    "feMerge",
+    "feMergeNode",
+    "feMorphology",
+    "feOffset",
+    "fePointLight",
+    "feSpecularLighting",
+    "feSpotLight",
+    "feTile",
+    "feTurbulence",
+    "rect",
+    "circle",
+    "ellipse",
+    "line",
+    "polyline",
+    "polygon",
+    "path",
+    "text",
+    "tspan",
+    "textPath",
+];
+
+const SVG_COMMON_ATTRS: &[&str] = &[
+    "xmlns",
+    "viewBox",
+    "preserveAspectRatio",
+    "width",
+    "height",
+    "x",
+    "y",
+    "x1",
+    "y1",
+    "x2",
+    "y2",
+    "cx",
+    "cy",
+    "r",
+    "rx",
+    "ry",
+    "dx",
+    "dy",
+    "d",
+    "points",
+    "transform",
+    "fill",
+    "fill-opacity",
+    "fill-rule",
+    "stroke",
+    "stroke-width",
+    "stroke-opacity",
+    "stroke-dasharray",
+    "stroke-dashoffset",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-miterlimit",
+    "opacity",
+    "color",
+    "vector-effect",
+    "paint-order",
+    "shape-rendering",
+    "font-family",
+    "font-size",
+    "font-weight",
+    "font-style",
+    "letter-spacing",
+    "word-spacing",
+    "text-anchor",
+    "dominant-baseline",
+    "alignment-baseline",
+    "text-decoration",
+    "textLength",
+    "lengthAdjust",
+    "writing-mode",
+    "marker-start",
+    "marker-mid",
+    "marker-end",
+    "clip-path",
+    "clip-rule",
+    "mask",
+    "filter",
+    "role",
+    "aria-label",
+    "aria-labelledby",
+    "aria-describedby",
+    "aria-hidden",
+    "focusable",
+];
+
+fn is_svg_local_fragment_only(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    let mut rest = lower.as_str();
+    while let Some(pos) = rest.find("url(") {
+        let after = &rest[pos + 4..];
+        let Some(end) = after.find(')') else {
+            return false;
+        };
+        let inner = after[..end].trim().trim_matches(['"', '\'']).trim();
+        if !inner.starts_with('#') || inner.len() < 2 {
+            return false;
+        }
+        rest = &after[end + 1..];
+    }
+    true
+}
+
 fn sanitize(html: &str, media_prefix: Option<&str>) -> String {
+    let stripped = strip_head_and_outer_titles(html);
     let mut builder = ammonia::Builder::default();
     builder
-        .add_clean_content_tags(["title"])
+        .add_clean_content_tags(["foreignObject"])
         .add_tags([
             "div", "input", "section", "aside", "nav", "video", "audio", "source", "picture",
+            "figure", "figcaption",
         ])
+        .add_tags(SVG_TAGS.iter().copied())
         .add_generic_attributes(["class", "id"])
         .add_tag_attributes("input", ["type", "checked", "disabled"])
         .add_tag_attributes("th", ["style"])
@@ -385,9 +634,91 @@ fn sanitize(html: &str, media_prefix: Option<&str>) -> String {
         )
         .filter_style_properties(["text-align"].into_iter().collect())
         .id_prefix(Some(""));
-    if let Some(prefix) = media_prefix {
-        let prefix = prefix.to_string();
-        builder.attribute_filter(move |element, attribute, value| {
+
+    for &tag in SVG_TAGS {
+        builder.add_tag_attributes(tag, SVG_COMMON_ATTRS.iter().copied());
+    }
+    builder
+        .add_tag_attributes(
+            "marker",
+            ["markerWidth", "markerHeight", "refX", "refY", "orient", "markerUnits"],
+        )
+        .add_tag_attributes(
+            "pattern",
+            ["patternUnits", "patternContentUnits", "patternTransform", "href"],
+        )
+        .add_tag_attributes(
+            "linearGradient",
+            ["gradientUnits", "gradientTransform", "spreadMethod", "href"],
+        )
+        .add_tag_attributes(
+            "radialGradient",
+            ["fx", "fy", "fr", "gradientUnits", "gradientTransform", "spreadMethod", "href"],
+        )
+        .add_tag_attributes("stop", ["offset", "stop-color", "stop-opacity"])
+        .add_tag_attributes("clipPath", ["clipPathUnits"])
+        .add_tag_attributes("mask", ["maskUnits", "maskContentUnits"])
+        .add_tag_attributes(
+            "filter",
+            ["filterUnits", "primitiveUnits", "color-interpolation-filters"],
+        )
+        .add_tag_attributes(
+            "feTurbulence",
+            ["type", "baseFrequency", "numOctaves", "seed", "stitchTiles", "result"],
+        )
+        .add_tag_attributes(
+            "feDisplacementMap",
+            ["in", "in2", "scale", "xChannelSelector", "yChannelSelector", "result"],
+        )
+        .add_tag_attributes("feGaussianBlur", ["in", "stdDeviation", "edgeMode", "result"])
+        .add_tag_attributes("feOffset", ["in", "dx", "dy", "result"])
+        .add_tag_attributes("feFlood", ["flood-color", "flood-opacity", "result"])
+        .add_tag_attributes(
+            "feComposite",
+            ["in", "in2", "operator", "k1", "k2", "k3", "k4", "result"],
+        )
+        .add_tag_attributes("feBlend", ["in", "in2", "mode", "result"])
+        .add_tag_attributes("feColorMatrix", ["in", "type", "values", "result"])
+        .add_tag_attributes(
+            "feDropShadow",
+            ["dx", "dy", "stdDeviation", "flood-color", "flood-opacity", "result"],
+        )
+        .add_tag_attributes("feMergeNode", ["in"])
+        .add_tag_attributes("use", ["href"])
+        .add_tag_attributes("textPath", ["href", "startOffset", "method", "spacing", "side"]);
+
+    let prefix = media_prefix.map(str::to_string);
+    builder.attribute_filter(move |element, attribute, value| {
+        // SVG href attributes may only reference local fragment ids (`#...`).
+        if attribute == "href"
+            && matches!(
+                element,
+                "use" | "pattern" | "linearGradient" | "radialGradient" | "textPath"
+            )
+        {
+            let trimmed = value.trim();
+            return if trimmed.starts_with('#') && trimmed.len() > 1 {
+                Some(Cow::Borrowed(value))
+            } else {
+                None
+            };
+        }
+        // SVG paint/reference attributes may only use local `url(#...)` refs.
+        if matches!(
+            attribute,
+            "fill"
+                | "stroke"
+                | "clip-path"
+                | "mask"
+                | "filter"
+                | "marker-start"
+                | "marker-mid"
+                | "marker-end"
+        ) && !is_svg_local_fragment_only(value)
+        {
+            return None;
+        }
+        if let Some(ref prefix) = prefix {
             let rewrite = matches!(
                 (element, attribute),
                 ("img", "src" | "srcset")
@@ -396,19 +727,571 @@ fn sanitize(html: &str, media_prefix: Option<&str>) -> String {
                     | ("source", "src" | "srcset")
                     | ("a", "href")
             );
-            if !rewrite {
-                return Some(Cow::Borrowed(value));
+            if rewrite {
+                if attribute == "srcset" {
+                    return Some(Cow::Owned(crate::media::rewrite_srcset(value, prefix)));
+                }
+                if let Some(next) = crate::media::rewrite_media_ref(value, prefix) {
+                    return Some(Cow::Owned(next));
+                }
             }
-            if attribute == "srcset" {
-                return Some(Cow::Owned(crate::media::rewrite_srcset(value, &prefix)));
-            }
-            match crate::media::rewrite_media_ref(value, &prefix) {
-                Some(next) => Some(Cow::Owned(next)),
-                None => Some(Cow::Borrowed(value)),
-            }
-        });
+        }
+        Some(Cow::Borrowed(value))
+    });
+    builder.clean(&stripped).to_string()
+}
+
+/// Remove `<head>...</head>` and any `<title>...</title>` outside `<svg>` so
+/// HTML page titles do not leak into rendered content while `<svg><title>` is
+/// preserved for accessibility and diagram commenting.
+fn strip_head_and_outer_titles(html: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    if !lower.contains("<head") && !lower.contains("<title") {
+        return html.to_string();
     }
-    builder.clean(html).to_string()
+    let bytes = lower.as_bytes();
+    let mut out = String::with_capacity(html.len());
+    let mut i = 0;
+    let mut svg_depth: usize = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'<' {
+            if is_tag_open(&lower, i, "svg") {
+                let end = find_tag_end(html, i).unwrap_or(html.len() - 1);
+                if !html[i..=end].trim_end_matches('>').trim_end().ends_with('/') {
+                    svg_depth += 1;
+                }
+                out.push_str(&html[i..=end]);
+                i = end + 1;
+                continue;
+            }
+            if is_tag_close(&lower, i, "svg") {
+                let end = find_tag_end(html, i).unwrap_or(html.len() - 1);
+                svg_depth = svg_depth.saturating_sub(1);
+                out.push_str(&html[i..=end]);
+                i = end + 1;
+                continue;
+            }
+            if svg_depth == 0 {
+                if is_tag_open(&lower, i, "head") {
+                    if let Some(close) = find_close_tag(&lower, i + 5, "head") {
+                        i = close;
+                        continue;
+                    }
+                }
+                if is_tag_open(&lower, i, "title") {
+                    if let Some(close) = find_close_tag(&lower, i + 6, "title") {
+                        i = close;
+                        continue;
+                    }
+                }
+            }
+        }
+        let next = html[i + 1..]
+            .find('<')
+            .map(|n| i + 1 + n)
+            .unwrap_or(html.len());
+        out.push_str(&html[i..next]);
+        i = next;
+    }
+    out
+}
+
+fn is_tag_open(lower: &str, pos: usize, name: &str) -> bool {
+    let rest = &lower[pos..];
+    let Some(after) = rest.strip_prefix('<').and_then(|s| s.strip_prefix(name)) else {
+        return false;
+    };
+    matches!(
+        after.as_bytes().first(),
+        Some(b'>' | b'/' | b' ' | b'\t' | b'\n' | b'\r')
+    )
+}
+
+fn is_tag_close(lower: &str, pos: usize, name: &str) -> bool {
+    let rest = &lower[pos..];
+    let Some(after) = rest.strip_prefix("</").and_then(|s| s.strip_prefix(name)) else {
+        return false;
+    };
+    matches!(
+        after.as_bytes().first(),
+        Some(b'>' | b' ' | b'\t' | b'\n' | b'\r')
+    )
+}
+
+fn find_tag_end(html: &str, from: usize) -> Option<usize> {
+    let bytes = html.as_bytes();
+    let mut i = from;
+    let mut quote = 0u8;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if quote != 0 {
+            if c == quote {
+                quote = 0;
+            }
+        } else if c == b'"' || c == b'\'' {
+            quote = c;
+        } else if c == b'>' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn find_close_tag(lower: &str, from: usize, name: &str) -> Option<usize> {
+    let needle = format!("</{name}");
+    let mut pos = from;
+    while let Some(rel) = lower[pos..].find(&needle) {
+        let idx = pos + rel;
+        let after = idx + needle.len();
+        if matches!(
+            lower.as_bytes().get(after),
+            Some(b'>' | b' ' | b'\t' | b'\n' | b'\r')
+        ) {
+            return find_tag_end(lower, after).map(|end| end + 1);
+        }
+        pos = after;
+    }
+    None
+}
+
+/// Namespace internal SVG ids (`<defs>`, `<marker>`, `<pattern>`, `<title>`, etc.)
+/// per `<svg>` block so multiple inline diagrams in one document never collide,
+/// and wrap diagram SVGs in `.mermaid-wrap.svg-diagram-wrap` for zoom/pan/comment.
+fn postprocess_svgs(html: String) -> String {
+    let lower = html.to_ascii_lowercase();
+    if !lower.contains("<svg") {
+        return html;
+    }
+    let mut out = String::with_capacity(html.len() + 128);
+    let mut i = 0;
+    let mut svg_index: usize = 0;
+    while i < html.len() {
+        let Some(rel) = lower[i..].find("<svg") else {
+            out.push_str(&html[i..]);
+            break;
+        };
+        let start = i + rel;
+        if !is_tag_open(&lower, start, "svg") {
+            out.push_str(&html[i..start + 4]);
+            i = start + 4;
+            continue;
+        }
+        out.push_str(&html[i..start]);
+        let Some(open_end) = find_tag_end(&html, start) else {
+            out.push_str(&html[start..]);
+            break;
+        };
+        let self_close = html[start..=open_end]
+            .trim_end_matches('>')
+            .trim_end()
+            .ends_with('/');
+        let block_end = if self_close {
+            open_end + 1
+        } else {
+            let mut depth: usize = 1;
+            let mut scan = open_end + 1;
+            while scan < html.len() && depth > 0 {
+                let Some(next_lt) = html[scan..].find('<').map(|n| scan + n) else {
+                    scan = html.len();
+                    break;
+                };
+                if is_tag_open(&lower, next_lt, "svg") {
+                    let end = find_tag_end(&html, next_lt).unwrap_or(html.len() - 1);
+                    if !html[next_lt..=end]
+                        .trim_end_matches('>')
+                        .trim_end()
+                        .ends_with('/')
+                    {
+                        depth += 1;
+                    }
+                    scan = end + 1;
+                } else if is_tag_close(&lower, next_lt, "svg") {
+                    let end = find_tag_end(&html, next_lt).unwrap_or(html.len() - 1);
+                    depth -= 1;
+                    scan = end + 1;
+                } else {
+                    scan = next_lt + 1;
+                }
+            }
+            scan
+        };
+
+        svg_index += 1;
+        let svg_block = &html[start..block_end];
+        let open_tag = &html[start..=open_end];
+        let prefix = format!("svg-{svg_index}-");
+        let namespaced = namespace_svg_ids(svg_block, &prefix);
+
+        if is_diagram_svg(open_tag) {
+            let title = extract_svg_title(svg_block, open_tag);
+            if let Some(title) = title {
+                out.push_str(&format!(
+                    "<div class=\"mermaid-wrap svg-diagram-wrap\" data-diagram-title=\"{}\">{}</div>",
+                    esc(&title),
+                    namespaced
+                ));
+            } else {
+                out.push_str("<div class=\"mermaid-wrap svg-diagram-wrap\">");
+                out.push_str(&namespaced);
+                out.push_str("</div>");
+            }
+        } else {
+            out.push_str(&namespaced);
+        }
+        i = block_end;
+    }
+    out
+}
+
+fn is_diagram_svg(open_tag: &str) -> bool {
+    if let Some(vb) = svg_attr_value(open_tag, "viewBox") {
+        let nums: Vec<f64> = vb
+            .split(|c: char| c.is_ascii_whitespace() || c == ',')
+            .filter(|s| !s.is_empty())
+            .filter_map(|s| s.parse::<f64>().ok())
+            .collect();
+        if nums.len() == 4 && nums[2] >= 120.0 {
+            return true;
+        }
+    }
+    if let Some(w) = svg_attr_value(open_tag, "width") {
+        let trimmed = w.trim().trim_end_matches("px");
+        if !trimmed.ends_with('%') {
+            if let Ok(n) = trimmed.parse::<f64>() {
+                if n >= 120.0 {
+                    return true;
+                }
+            }
+        }
+    }
+    if let Some(role) = svg_attr_value(open_tag, "role") {
+        if role.trim().eq_ignore_ascii_case("img") {
+            return true;
+        }
+    }
+    false
+}
+
+fn extract_svg_title(svg_block: &str, open_tag: &str) -> Option<String> {
+    let lower = svg_block.to_ascii_lowercase();
+    if let Some(rel) = lower.find("<title") {
+        if is_tag_open(&lower, rel, "title") {
+            if let Some(open_end) = find_tag_end(svg_block, rel) {
+                if let Some(close_rel) = lower[open_end + 1..].find("</title") {
+                    let raw = &svg_block[open_end + 1..open_end + 1 + close_rel];
+                    let text = normalize_ws(&decode_entities(&strip_tags(raw)));
+                    if !text.is_empty() {
+                        return Some(text);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(label) = svg_attr_value(open_tag, "aria-label") {
+        let text = normalize_ws(&decode_entities(&label));
+        if !text.is_empty() {
+            return Some(text);
+        }
+    }
+    None
+}
+
+fn normalize_ws(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn svg_attr_value(open_tag: &str, wanted: &str) -> Option<String> {
+    let bytes = open_tag.as_bytes();
+    let mut i = 0;
+    if bytes.get(i) == Some(&b'<') {
+        i += 1;
+    }
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    while i < bytes.len()
+        && !bytes[i].is_ascii_whitespace()
+        && bytes[i] != b'>'
+        && bytes[i] != b'/'
+    {
+        i += 1;
+    }
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] == b'>' || bytes[i] == b'/' {
+            break;
+        }
+        let name_start = i;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && bytes[i] != b'='
+            && bytes[i] != b'>'
+            && bytes[i] != b'/'
+        {
+            i += 1;
+        }
+        let name = &open_tag[name_start..i];
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let mut val = None;
+        if i < bytes.len() && bytes[i] == b'=' {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i < bytes.len() && (bytes[i] == b'"' || bytes[i] == b'\'') {
+                let q = bytes[i];
+                i += 1;
+                let vs = i;
+                while i < bytes.len() && bytes[i] != q {
+                    i += 1;
+                }
+                val = Some(&open_tag[vs..i]);
+                if i < bytes.len() {
+                    i += 1;
+                }
+            } else {
+                let vs = i;
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' {
+                    i += 1;
+                }
+                val = Some(&open_tag[vs..i]);
+            }
+        }
+        if name.eq_ignore_ascii_case(wanted) {
+            return val.map(str::to_string);
+        }
+    }
+    None
+}
+
+fn namespace_svg_ids(svg_block: &str, prefix: &str) -> String {
+    use std::collections::HashSet;
+    let mut ids: HashSet<String> = HashSet::new();
+    let mut scan = 0;
+    while scan < svg_block.len() {
+        let Some(rel) = svg_block[scan..].find('<') else {
+            break;
+        };
+        let start = scan + rel;
+        let Some(end) = find_tag_end(svg_block, start) else {
+            break;
+        };
+        let tag = &svg_block[start..=end];
+        if !tag.starts_with("</") && !tag.starts_with("<!") {
+            if let Some(id) = svg_attr_value(tag, "id") {
+                let id = id.trim();
+                if !id.is_empty() {
+                    ids.insert(id.to_string());
+                }
+            }
+        }
+        scan = end + 1;
+    }
+    if ids.is_empty() {
+        return svg_block.to_string();
+    }
+
+    let mut out = String::with_capacity(svg_block.len() + ids.len() * prefix.len() * 2);
+    let mut pos = 0;
+    while pos < svg_block.len() {
+        let Some(rel) = svg_block[pos..].find('<') else {
+            out.push_str(&svg_block[pos..]);
+            break;
+        };
+        let start = pos + rel;
+        out.push_str(&svg_block[pos..start]);
+        let Some(end) = find_tag_end(svg_block, start) else {
+            out.push_str(&svg_block[start..]);
+            break;
+        };
+        let tag = &svg_block[start..=end];
+        if tag.starts_with("</") || tag.starts_with("<!") {
+            out.push_str(tag);
+        } else {
+            out.push_str(&rewrite_svg_tag_ids(tag, prefix, &ids));
+        }
+        pos = end + 1;
+    }
+    out
+}
+
+fn rewrite_svg_tag_ids(
+    tag: &str,
+    prefix: &str,
+    ids: &std::collections::HashSet<String>,
+) -> String {
+    let bytes = tag.as_bytes();
+    let mut out = String::with_capacity(tag.len() + 32);
+    let mut i = 0;
+    if bytes.get(i) == Some(&b'<') {
+        i += 1;
+    }
+    while i < bytes.len()
+        && !bytes[i].is_ascii_whitespace()
+        && bytes[i] != b'>'
+        && bytes[i] != b'/'
+    {
+        i += 1;
+    }
+    out.push_str(&tag[..i]);
+
+    while i < bytes.len() {
+        let ws_start = i;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        out.push_str(&tag[ws_start..i]);
+        if i >= bytes.len() || bytes[i] == b'>' || bytes[i] == b'/' {
+            out.push_str(&tag[i..]);
+            break;
+        }
+        let name_start = i;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && bytes[i] != b'='
+            && bytes[i] != b'>'
+            && bytes[i] != b'/'
+        {
+            i += 1;
+        }
+        let name = &tag[name_start..i];
+        out.push_str(name);
+        let eq_ws_start = i;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'=' {
+            out.push_str(&tag[eq_ws_start..i]);
+            continue;
+        }
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        out.push_str(&tag[eq_ws_start..i]);
+        let (quote_ch, val_start, val_end, after) =
+            if i < bytes.len() && (bytes[i] == b'"' || bytes[i] == b'\'') {
+                let q = bytes[i];
+                let vs = i + 1;
+                let mut ve = vs;
+                while ve < bytes.len() && bytes[ve] != q {
+                    ve += 1;
+                }
+                let next = if ve < bytes.len() { ve + 1 } else { ve };
+                (Some(q as char), vs, ve, next)
+            } else {
+                let vs = i;
+                let mut ve = vs;
+                while ve < bytes.len() && !bytes[ve].is_ascii_whitespace() && bytes[ve] != b'>' {
+                    ve += 1;
+                }
+                (None, vs, ve, ve)
+            };
+        let raw_val = &tag[val_start..val_end];
+        let new_val = if name.eq_ignore_ascii_case("id") {
+            let trimmed = raw_val.trim();
+            if ids.contains(trimmed) {
+                format!("{prefix}{trimmed}")
+            } else {
+                raw_val.to_string()
+            }
+        } else if name.eq_ignore_ascii_case("href") {
+            let trimmed = raw_val.trim();
+            if let Some(target) = trimmed.strip_prefix('#') {
+                if ids.contains(target) {
+                    format!("#{prefix}{target}")
+                } else {
+                    raw_val.to_string()
+                }
+            } else {
+                raw_val.to_string()
+            }
+        } else if name.eq_ignore_ascii_case("aria-labelledby")
+            || name.eq_ignore_ascii_case("aria-describedby")
+        {
+            raw_val
+                .split_whitespace()
+                .map(|tok| {
+                    if ids.contains(tok) {
+                        format!("{prefix}{tok}")
+                    } else {
+                        tok.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        } else if raw_val.contains("url(") || raw_val.contains("URL(") {
+            rewrite_url_refs(raw_val, prefix, ids)
+        } else {
+            raw_val.to_string()
+        };
+
+        if let Some(q) = quote_ch {
+            out.push(q);
+            out.push_str(&new_val);
+            out.push(q);
+        } else {
+            out.push_str(&new_val);
+        }
+        i = after;
+    }
+    out
+}
+
+fn rewrite_url_refs(
+    value: &str,
+    prefix: &str,
+    ids: &std::collections::HashSet<String>,
+) -> String {
+    let lower = value.to_ascii_lowercase();
+    let mut out = String::with_capacity(value.len() + 16);
+    let mut pos = 0;
+    while let Some(rel) = lower[pos..].find("url(") {
+        let start = pos + rel;
+        out.push_str(&value[pos..start + 4]);
+        let after = start + 4;
+        let Some(end_rel) = value[after..].find(')') else {
+            out.push_str(&value[after..]);
+            return out;
+        };
+        let inner = &value[after..after + end_rel];
+        let trimmed = inner.trim();
+        let (q, unquoted) = if (trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2)
+            || (trimmed.starts_with('\'') && trimmed.ends_with('\'') && trimmed.len() >= 2)
+        {
+            (Some(trimmed.as_bytes()[0] as char), &trimmed[1..trimmed.len() - 1])
+        } else {
+            (None, trimmed)
+        };
+        if let Some(target) = unquoted.trim().strip_prefix('#') {
+            if ids.contains(target) {
+                if let Some(q) = q {
+                    out.push(q);
+                    out.push('#');
+                    out.push_str(prefix);
+                    out.push_str(target);
+                    out.push(q);
+                } else {
+                    out.push('#');
+                    out.push_str(prefix);
+                    out.push_str(target);
+                }
+            } else {
+                out.push_str(inner);
+            }
+        } else {
+            out.push_str(inner);
+        }
+        out.push(')');
+        pos = after + end_rel + 1;
+    }
+    out.push_str(&value[pos..]);
+    out
 }
 
 fn extract_html_toc(html: String) -> (String, Vec<TocItem>) {
@@ -799,5 +1682,102 @@ graph TD
             .contains("src=\"/d/inbox/notes.md/media/shot.png\""));
         assert!(!out.html.contains("onerror"));
         assert!(out.html.contains("href=\"other.md\""));
+    }
+
+    #[test]
+    fn inline_svg_diagrams_survive_and_namespace_ids() {
+        let html = r##"<!DOCTYPE html>
+<html>
+<head>
+  <title>Page Head Title</title>
+  <style>body { color: red; }</style>
+</head>
+<body>
+  <h1>Architecture</h1>
+  <svg viewBox="0 0 960 480" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="t1 d1">
+    <title id="t1">Content site</title>
+    <desc id="d1">Flow from CDN to origin.</desc>
+    <defs>
+      <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1"/></pattern>
+      <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6"/></marker>
+      <filter id="sketch"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="3" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2"/></filter>
+    </defs>
+    <rect width="100%" height="100%" fill="url(#dots)"/>
+    <path d="M 10,10 H 100" stroke="#333" marker-end="url(#arrow)" filter="url(#sketch)"/>
+    <use href="#dots"/>
+  </svg>
+  <svg viewBox="0 0 800 320" xmlns="http://www.w3.org/2000/svg" role="img">
+    <title>Second diagram</title>
+    <defs><marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6"/></marker></defs>
+    <line x1="0" y1="0" x2="100" y2="0" marker-end="url(#arrow)"/>
+  </svg>
+  <svg viewBox="0 0 24 24" width="16" height="16"><path d="M1 1h22"/></svg>
+</body>
+</html>"##;
+        let View::Html(out) = render_body(Kind::Html, html.as_bytes()) else {
+            panic!("expected html");
+        };
+        assert!(!out.html.contains("Page Head Title"), "{}", out.html);
+        assert!(!out.html.contains("<style"), "{}", out.html);
+        assert!(out.html.contains("svg-diagram-wrap"), "{}", out.html);
+        assert!(
+            out.html.contains("data-diagram-title=\"Content site\""),
+            "{}",
+            out.html
+        );
+        assert!(
+            out.html.contains("data-diagram-title=\"Second diagram\""),
+            "{}",
+            out.html
+        );
+        assert!(out.html.contains("viewBox=\"0 0 960 480\""), "{}", out.html);
+        assert!(out.html.contains("markerWidth=\"8\""), "{}", out.html);
+        assert!(out.html.contains("refX=\"7\""), "{}", out.html);
+        assert!(out.html.contains("patternUnits=\"userSpaceOnUse\""), "{}", out.html);
+        assert!(out.html.contains("baseFrequency=\"0.02\""), "{}", out.html);
+        // IDs are namespaced per SVG block so two diagrams never collide.
+        assert!(out.html.contains("id=\"svg-1-arrow\""), "{}", out.html);
+        assert!(out.html.contains("marker-end=\"url(#svg-1-arrow)\""), "{}", out.html);
+        assert!(out.html.contains("fill=\"url(#svg-1-dots)\""), "{}", out.html);
+        assert!(out.html.contains("href=\"#svg-1-dots\""), "{}", out.html);
+        assert!(out.html.contains("aria-labelledby=\"svg-1-t1 svg-1-d1\""), "{}", out.html);
+        assert!(out.html.contains("id=\"svg-2-arrow\""), "{}", out.html);
+        assert!(out.html.contains("marker-end=\"url(#svg-2-arrow)\""), "{}", out.html);
+        // Small 24x24 icon without role="img" is NOT wrapped as a diagram.
+        assert_eq!(out.html.matches("svg-diagram-wrap").count(), 2, "{}", out.html);
+    }
+
+    #[test]
+    fn inline_svg_strips_scripts_foreign_object_and_external_refs() {
+        let html = r#"<svg viewBox="0 0 400 200" onload="alert(1)">
+            <script>alert(1)</script>
+            <foreignObject width="100" height="100"><div>bad</div></foreignObject>
+            <rect width="100" height="100" onclick="alert(2)" filter="url(https://evil.test/f.svg#x)"/>
+            <use href="https://evil.test/icons.svg#a"/>
+            <use href="javascript:alert(3)"/>
+        </svg>"#;
+        let View::Html(out) = render_body(Kind::Html, html.as_bytes()) else {
+            panic!("expected html");
+        };
+        assert!(!out.html.contains("alert("), "{}", out.html);
+        assert!(!out.html.contains("onload"), "{}", out.html);
+        assert!(!out.html.contains("onclick"), "{}", out.html);
+        assert!(!out.html.contains("foreignObject"), "{}", out.html);
+        assert!(!out.html.contains("foreignobject"), "{}", out.html);
+        assert!(!out.html.contains("evil.test"), "{}", out.html);
+        assert!(!out.html.contains("javascript:"), "{}", out.html);
+    }
+
+    #[test]
+    fn markdown_multiline_svg_with_blank_lines_does_not_become_code_block() {
+        let md = "# Diagrams\n\n<svg viewBox=\"0 0 960 480\" role=\"img\">\n  <title>Indented Diagram</title>\n  <defs>\n    <marker id=\"arrow\" markerWidth=\"8\" markerHeight=\"6\" refX=\"7\" refY=\"3\"><polygon points=\"0 0, 8 3, 0 6\"/></marker>\n  </defs>\n\n      <rect x=\"10\" y=\"10\" width=\"100\" height=\"50\" fill=\"#fff\"/>\n\n      <path d=\"M 10,10 H 90\" marker-end=\"url(#arrow)\"/>\n</svg>\n\n```svg\n<svg viewBox=\"0 0 200 100\"><rect/></svg>\n```\n";
+        let View::Html(out) = render_body(Kind::Markdown, md.as_bytes()) else {
+            panic!("expected html");
+        };
+        assert_eq!(out.html.matches("svg-diagram-wrap").count(), 1, "{}", out.html);
+        assert!(out.html.contains("marker-end=\"url(#svg-1-arrow)\""), "{}", out.html);
+        assert!(out.html.contains("<rect x=\"10\""), "{}", out.html);
+        // Fenced ```svg block stays a highlighted code block, not a rendered diagram.
+        assert!(out.html.contains("syn-code"), "{}", out.html);
     }
 }
