@@ -72,11 +72,18 @@ pub enum Command {
     },
     /// Print export lines for GIST_URL and GIST_TOKEN
     Env,
-    /// Install a macOS launchd service and point this CLI at it
-    Install,
+    /// Install a macOS launchd service, point this CLI at it, and set up agent skills
+    Install {
+        /// Skip installing agent skills (gist + diagram-design)
+        #[arg(long)]
+        no_agents: bool,
+        /// Only install the gist skill (skip cathrynlavery/diagram-design)
+        #[arg(long)]
+        only_gist: bool,
+    },
     /// Stop and remove the macOS launchd service
     Uninstall,
-    /// Write the gist instructions where coding agents will read them
+    /// Write the gist + diagram-design skills where coding agents will read them
     Agents {
         /// Which agents to set up (default: all)
         #[arg(value_enum)]
@@ -84,6 +91,9 @@ pub enum Command {
         /// Write into this repository instead of the home directory
         #[arg(long, short)]
         project: bool,
+        /// Only install the gist skill (skip cathrynlavery/diagram-design)
+        #[arg(long)]
+        only_gist: bool,
     },
 }
 
@@ -121,21 +131,32 @@ pub fn run(command: Command) -> Result<(), String> {
             by,
         }),
         Command::Env => print_env(),
-        Command::Install => crate::service::install(),
+        Command::Install {
+            no_agents,
+            only_gist,
+        } => {
+            crate::service::install()?;
+            if !no_agents {
+                if let Err(err) = install_agents(&[], false, !only_gist) {
+                    eprintln!("gist: could not install agent skills ({err})");
+                }
+            }
+            Ok(())
+        }
         Command::Uninstall => crate::service::uninstall(),
-        Command::Agents { targets, project } => install_agents(&targets, project),
+        Command::Agents {
+            targets,
+            project,
+            only_gist,
+        } => install_agents(&targets, project, !only_gist),
     }
 }
 
-fn install_agents(targets: &[crate::agents::Target], project: bool) -> Result<(), String> {
-    use crate::agents::Target;
-    let chosen: Vec<Target> = if targets.is_empty() {
-        Target::ALL.to_vec()
-    } else {
-        let mut v = targets.to_vec();
-        v.dedup();
-        v
-    };
+fn install_agents(
+    targets: &[crate::agents::Target],
+    project: bool,
+    with_diagram_design: bool,
+) -> Result<(), String> {
     // Machine-wide by default: the inbox is per-machine, and a project copy
     // would be committed into an unrelated repository.
     let root = if project {
@@ -143,16 +164,7 @@ fn install_agents(targets: &[crate::agents::Target], project: bool) -> Result<()
     } else {
         crate::agents::home_dir()?
     };
-    let contents = crate::agents::skill_file();
-    for t in chosen {
-        let path = t.path(&root);
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        }
-        std::fs::write(&path, &contents).map_err(|e| format!("{}: {e}", path.display()))?;
-        println!("{:<7} {}", t.name(), path.display());
-    }
-    Ok(())
+    crate::agents::install(targets, &root, with_diagram_design)
 }
 
 /// Skills belong at the top of the repository, not wherever the command
@@ -486,6 +498,23 @@ mod tests {
     fn cli_subcommands_still_parse() {
         let cli = Cli::try_parse_from(["gist", "put", "notes.md"]).unwrap();
         assert!(matches!(cli.command, Command::Put { .. }));
+        let cli = Cli::try_parse_from(["gist", "agents", "--only-gist"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Agents {
+                only_gist: true,
+                project: false,
+                ..
+            }
+        ));
+        let cli = Cli::try_parse_from(["gist", "install", "--no-agents"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Install {
+                no_agents: true,
+                only_gist: false
+            }
+        ));
     }
 
     #[test]

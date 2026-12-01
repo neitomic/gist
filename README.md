@@ -35,27 +35,28 @@ gist list
 gist env          # print export GIST_URL / GIST_TOKEN for a remote agent
 ```
 
-Teach a coding agent to use the inbox:
+Teach a coding agent to use the inbox (installs both the `gist` skill and [`cathrynlavery/diagram-design`](https://github.com/cathrynlavery/diagram-design) via sparse git checkout):
 
 ```bash
 gist agents                 # agents + claude + codex + grok, for this machine
 gist agents claude          # just one
+gist agents --only-gist     # skip diagram-design (e.g. offline)
 gist agents --project       # write into this repository instead
 ```
 
-The shared `.agents` skill folder plus Claude, Codex and Grok all read skills from the same layout, so each gets one file:
+The shared `.agents` skill folder plus Claude, Codex and Grok all read skills from the same layout, so each gets `skills/gist/SKILL.md` and `skills/diagram-design/` (stored once under `.agents` and symlinked to the other targets on Unix):
 
 ```
-~/.agents/skills/gist/SKILL.md
-~/.claude/skills/gist/SKILL.md
-~/.codex/skills/gist/SKILL.md
-~/.grok/skills/gist/SKILL.md
+~/.agents/skills/gist/SKILL.md          ~/.agents/skills/diagram-design/
+~/.claude/skills/gist/SKILL.md          ~/.claude/skills/diagram-design -> ...
+~/.codex/skills/gist/SKILL.md           ~/.codex/skills/diagram-design -> ...
+~/.grok/skills/gist/SKILL.md            ~/.grok/skills/diagram-design -> ...
 ```
 
 `--project` writes the same paths at the top of the current repository, wherever
-in the tree you run it. gist only ever owns `skills/gist/SKILL.md`; it does not touch
-`AGENTS.md`, `CLAUDE.md`, or anything else you wrote. Re-running overwrites just its
-own file.
+in the tree you run it. gist only ever owns `skills/gist/` and `skills/diagram-design/`; it does not touch
+`AGENTS.md`, `CLAUDE.md`, or anything else you wrote. Re-running overwrites just those
+skill folders. If `git` or the network is unavailable, `diagram-design` is skipped with a warning and `gist` is still installed.
 
 Credential order: `GIST_URL` + `GIST_TOKEN` in the environment, then `~/.config/gist/config`. If the file has `local_url`, this machine's `gist put` / `gist list` use that; `gist env` prints `url` for a remote agent.
 
@@ -81,7 +82,7 @@ cargo install --path .
 gist install
 ```
 
-That copies the binary into `~/Library/Application Support/gist/bin/gist`, loads `xyz.neitomic.gist`, and writes `local_url=http://127.0.0.1:8787` into `~/.config/gist/config`. `gist put` and `gist list` on this machine use that loopback URL. A remote `url=` already in the file is left alone; `gist env` still prints it for agents on other machines.
+That copies the binary into `~/Library/Application Support/gist/bin/gist`, loads `xyz.neitomic.gist`, writes `local_url=http://127.0.0.1:8787` into `~/.config/gist/config`, and runs `gist agents` to install the `gist` + `diagram-design` skills (pass `--no-agents` or `--only-gist` to customize). `gist put` and `gist list` on this machine use that loopback URL. A remote `url=` already in the file is left alone; `gist env` still prints it for agents on other machines.
 
 ```bash
 gist uninstall    # stop launchd, keep documents
