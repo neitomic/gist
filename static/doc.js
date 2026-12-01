@@ -882,11 +882,13 @@
   }
 
   function computeFit(state) {
-    var pad = 36;
-    var availW = Math.max(40, state.viewport.clientWidth - pad);
+    var cs = window.getComputedStyle ? window.getComputedStyle(state.viewport) : null;
+    var padX = cs ? (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0) : 32;
+    var padY = cs ? (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) : 32;
+    var availW = Math.max(40, state.viewport.clientWidth - padX);
     var s = availW / state.nat.w;
     if (state.expanded) {
-      var availH = Math.max(40, state.viewport.clientHeight - pad);
+      var availH = Math.max(40, state.viewport.clientHeight - padY);
       s = Math.min(s, availH / state.nat.h);
     }
     if (s > 1) s = 1;

@@ -522,8 +522,12 @@ article.doc .copy-btn {
 article.doc .copy-btn:hover { color: var(--ink); border-color: var(--line-strong); }
 article.doc .mermaid-wrap,
 article.doc .diagram-wrap {
-  margin: 1.6em 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-md);
+  position: relative;
+  margin: 1.5em 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-md);
   background: var(--bg); overflow: hidden; text-align: center; max-width: 100%;
+}
+article.doc .diagram-wrap {
+  background: transparent;
 }
 article.doc .mermaid-wrap svg,
 article.doc .diagram-wrap svg { max-width: 100%; height: auto; }
@@ -597,30 +601,34 @@ article.doc .motion-ready[data-motion-mode="loop"].is-playing .flow-token.is-vis
   100% { transform: translateX(240px); }
 }
 article.doc [data-motion-controls] {
-  display: none; align-items: center; flex-wrap: wrap; gap: 6px;
-  margin: 0.9em 0 1.4em; padding: 10px 12px;
-  background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-md);
+  display: none; align-items: center; flex-wrap: wrap; gap: 4px;
+  margin: -0.6em 0 1.5em; padding: 6px 2px 0;
+  background: transparent; border: 0;
 }
 article.doc .motion-ready [data-motion-controls] { display: flex; }
 article.doc [data-motion-controls][hidden] { display: none !important; }
 article.doc [data-motion-controls] button {
-  min-height: 30px; padding: 4px 10px;
-  border: 1px solid var(--line-strong); border-radius: 6px;
-  background: var(--paper); color: var(--ink);
-  font: 500 0.78rem/1.2 var(--ui); cursor: pointer;
+  height: 26px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 999px;
+  background: var(--paper); color: var(--muted);
+  font: 500 0.74rem/1 var(--sans); cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease, background 120ms ease;
 }
 article.doc [data-motion-controls] button:hover:not(:disabled) {
-  border-color: var(--accent); color: var(--accent);
+  border-color: var(--line-strong); color: var(--ink); background: var(--subtle);
 }
 article.doc [data-motion-controls] button[aria-pressed="true"] {
-  background: var(--accent); border-color: var(--accent); color: #fff;
+  background: color-mix(in srgb, var(--accent) 12%, var(--paper));
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent);
 }
-article.doc [data-motion-controls] button:disabled { opacity: 0.4; cursor: not-allowed; }
+article.doc [data-motion-controls] button:disabled { opacity: 0.35; cursor: not-allowed; }
 article.doc [data-motion-controls] .keyboard-help {
-  color: var(--muted); font: 400 0.72rem/1.3 var(--mono); margin-left: 4px;
+  color: var(--muted); opacity: 0.65; font: 400 0.68rem/1.3 var(--mono); margin-left: 6px;
 }
 article.doc [data-motion-controls] [data-motion-status-visible] {
-  margin-left: auto; color: var(--muted); font: 500 0.74rem/1.3 var(--mono);
+  margin-left: auto; color: var(--muted); font: 500 0.72rem/1.3 var(--mono);
+  font-variant-numeric: tabular-nums;
 }
 article.doc .sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
@@ -678,24 +686,51 @@ html[data-comments="off"] .mermaid-btn[data-act="comment"] { display: none; }
 body.has-img-overlay { overflow: hidden; }
 article.doc audio { width: 100%; }
 .mermaid-toolbar {
-  display: flex; justify-content: flex-end; align-items: center; gap: 4px; flex-wrap: wrap;
-  padding: 6px 8px; border-bottom: 1px solid var(--line); background: var(--subtle);
+  position: absolute; top: 10px; right: 10px; z-index: 4;
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 3px 4px;
+  border: 1px solid var(--line); border-radius: 999px;
+  background: color-mix(in srgb, var(--paper) 90%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: var(--shadow-sm);
   font-family: var(--sans);
+  opacity: 0; transition: opacity 150ms ease;
+}
+.mermaid-wrap:hover .mermaid-toolbar,
+.mermaid-wrap:focus-within .mermaid-toolbar,
+.mermaid-wrap.is-expanded .mermaid-toolbar,
+.diagram-wrap:hover .mermaid-toolbar,
+.diagram-wrap:focus-within .mermaid-toolbar,
+.diagram-wrap.is-expanded .mermaid-toolbar { opacity: 1; }
+@media (hover: none) {
+  .mermaid-toolbar { opacity: 0.92; }
 }
 .mermaid-toolbar .mermaid-zoom-label {
-  min-width: 3.2em; text-align: center; font-size: 0.72rem; color: var(--muted);
-  font-variant-numeric: tabular-nums;
+  min-width: 2.9em; text-align: center; font-size: 0.7rem; color: var(--muted);
+  font-variant-numeric: tabular-nums; user-select: none;
 }
 .mermaid-btn {
-  border: 1px solid var(--line); background: var(--paper);
-  color: var(--muted); border-radius: 6px; padding: 3px 8px;
-  font-size: 0.72rem; cursor: pointer; line-height: 1.2;
+  border: 0; background: transparent;
+  color: var(--muted); border-radius: 999px; padding: 3px 7px;
+  font: 500 0.72rem/1.2 var(--sans); cursor: pointer;
+  transition: color 120ms ease, background 120ms ease;
 }
-.mermaid-btn:hover, .mermaid-btn:focus-visible { color: var(--ink); }
+.mermaid-btn:hover, .mermaid-btn:focus-visible {
+  color: var(--ink); background: var(--subtle); outline: none;
+}
+.mermaid-btn[data-act="comment"] {
+  color: var(--ink);
+  border-right: 1px solid var(--line); border-radius: 999px 0 0 999px;
+  padding: 3px 9px 3px 8px; margin-right: 2px;
+}
+.mermaid-btn[data-act="comment"]:hover { color: var(--accent); background: var(--subtle); }
 .mermaid-viewport {
   overflow: auto; max-height: min(70vh, 52rem); padding: 16px;
   cursor: grab; touch-action: none; overscroll-behavior: contain;
   text-align: center; -webkit-overflow-scrolling: touch;
+}
+.diagram-wrap:not(.is-expanded) .mermaid-viewport {
+  padding: 0; max-height: none;
 }
 .mermaid-viewport.is-panning { cursor: grabbing; }
 .mermaid-stage { display: inline-block; position: relative; text-align: left; vertical-align: top; }
