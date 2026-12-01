@@ -58,7 +58,8 @@
     addCopyButtons();
     watchToc();
     loadMermaid();
-    wireMermaidZoom();
+    wireInlineSvgs();
+    wireDiagramMotion();
     wireImageZoom();
     wireComments();
   });
@@ -347,7 +348,7 @@
       }
     });
     var s = document.createElement("script");
-    s.src = "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js";
+    s.src = "/static/mermaid.min.js";
     s.onload = function () {
       if (!window.mermaid) return;
       var codeTheme = document.documentElement.getAttribute("data-code-theme");
@@ -378,10 +379,283 @@
     document.head.appendChild(s);
   }
 
+  function wireInlineSvgs() {
+    document.querySelectorAll("article.doc .svg-diagram-wrap").forEach(function (wrap) {
+      if (wrap.querySelector("svg")) enhanceMermaid(wrap);
+    });
+  }
+
   function wireMermaidZoom() {
     document.querySelectorAll("article.doc .mermaid-wrap").forEach(function (wrap) {
       if (wrap.querySelector("svg")) enhanceMermaid(wrap);
       else watchMermaidSvg(wrap);
+    });
+  }
+
+  function wireDiagramMotion() {
+    var roots = document.querySelectorAll("article.doc [data-motion-root]");
+    if (!roots.length) return;
+    var params = new URLSearchParams(window.location.search);
+    var staticOverride =
+      params.get("motion") === "static" ||
+      document.documentElement.dataset.motion === "static";
+    var requestedStep = params.get("step");
+    var reduce =
+      window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)");
+
+    roots.forEach(function (root) {
+      if (root.classList.contains("motion-ready")) return;
+      var count = Number(root.dataset.stepCount);
+      if (!isFinite(count) || count <= 0) return;
+      var hold =
+        parseFloat(getComputedStyle(root).getPropertyValue("--motion-hold")) || 720;
+      var parsedStep =
+        requestedStep !== null && /^\d+$/.test(requestedStep)
+          ? Number(requestedStep)
+          : null;
+      var exactStep =
+        params.get("motion") === "step" &&
+        parsedStep !== null &&
+        parsedStep >= 0 &&
+        parsedStep <= count
+          ? parsedStep
+          : null;
+      var items = Array.prototype.slice.call(
+        root.querySelectorAll("[data-motion-item]")
+      );
+      var labels = [];
+      for (var idx = 0; idx <= count; idx++) {
+        if (idx === 0) {
+          labels.push("Ready");
+        } else {
+          labels.push(
+            items
+              .filter(function (item) {
+                return (
+                  !item.hasAttribute("data-motion-decorative") &&
+                  Number(item.dataset.step) === idx
+                );
+              })
+              .map(function (item) {
+                return item.getAttribute("aria-label") || "";
+              })
+              .filter(Boolean)
+              .join("; ")
+          );
+        }
+      }
+      var controls = root.querySelector("[data-motion-controls]");
+      var status = root.querySelector("[data-motion-status]");
+      var visibleStep = root.querySelector("[data-motion-step-label]");
+      var step = count;
+      var timer = 0;
+      var playing = false;
+      var stepBeforeReduce = 0;
+      var resumeAfterReduce = root.dataset.motionMode === "reveal";
+
+      function btn(action) {
+        return controls
+          ? controls.querySelector('[data-motion-action="' + action + '"]')
+          : null;
+      }
+      function clearClock() {
+        if (timer) {
+          window.clearTimeout(timer);
+          timer = 0;
+        }
+      }
+      function setStatus(text) {
+        if (status) status.textContent = text;
+      }
+      function announce() {
+        setStatus("Step " + step + " of " + count + ": " + (labels[step] || "Complete"));
+      }
+      function setControlsAvailable(available) {
+        if (!controls) return;
+        controls.hidden = !available;
+        controls.setAttribute("aria-hidden", String(!available));
+        controls.dataset.playbackDisabled = String(!available);
+        controls.querySelectorAll("button").forEach(function (c) {
+          c.disabled = !available;
+        });
+      }
+      function render(next, userInitiated) {
+        step = Math.max(0, Math.min(count, next));
+        root.dataset.stepCurrent = String(step);
+        root.dataset.frame =
+          step === count ? "end" : step === 0 ? "start" : "step";
+        items.forEach(function (item) {
+          var itemStep = Number(item.dataset.step);
+          item.classList.toggle("is-visible", itemStep <= step);
+          item.classList.toggle("is-current", itemStep === step);
+        });
+        if (visibleStep) visibleStep.textContent = String(step);
+        var unavailable = controls && controls.dataset.playbackDisabled === "true";
+        var prevBtn = btn("prev");
+        var nextBtn = btn("next");
+        if (prevBtn) prevBtn.disabled = !!(unavailable || step === 0);
+        if (nextBtn) nextBtn.disabled = !!(unavailable || step === count);
+        if (userInitiated) announce();
+      }
+      function pause(userInitiated) {
+        clearClock();
+        playing = false;
+        root.classList.remove("is-playing");
+        var playBtn = btn("play");
+        var pauseBtn = btn("pause");
+        if (playBtn) playBtn.setAttribute("aria-pressed", "false");
+        if (pauseBtn) pauseBtn.setAttribute("aria-pressed", "true");
+        if (userInitiated) setStatus("Paused at step " + step + " of " + count);
+      }
+      function finish() {
+        pause(false);
+        root.dataset.frame = "end";
+        setStatus("Complete · step " + count + " of " + count);
+      }
+      function tick() {
+        if (!playing) return;
+        if (step >= count) {
+          finish();
+          return;
+        }
+        render(step + 1, false);
+        if (step >= count) {
+          finish();
+          return;
+        }
+        timer = window.setTimeout(tick, hold);
+      }
+      function play(fromStart, userInitiated) {
+        clearClock();
+        if (fromStart || step >= count) render(0, userInitiated);
+        playing = true;
+        root.classList.add("is-playing");
+        var playBtn = btn("play");
+        var pauseBtn = btn("pause");
+        if (playBtn) playBtn.setAttribute("aria-pressed", "true");
+        if (pauseBtn) pauseBtn.setAttribute("aria-pressed", "false");
+        timer = window.setTimeout(tick, hold);
+      }
+
+      if (controls) {
+        controls.addEventListener("click", function (event) {
+          var button = event.target.closest("[data-motion-action]");
+          if (!button) return;
+          var action = button.dataset.motionAction;
+          if (action === "play") play(false, true);
+          if (action === "pause") pause(true);
+          if (action === "replay") play(true, true);
+          if (action === "prev") {
+            pause(false);
+            render(step - 1, true);
+          }
+          if (action === "next") {
+            pause(false);
+            render(step + 1, true);
+          }
+        });
+      }
+
+      root.addEventListener("keydown", function (event) {
+        if (isField(event.target)) return;
+        if (event.target.closest && event.target.closest("a[href]")) return;
+        if (event.code === "Space" && !(event.target.closest && event.target.closest("button"))) {
+          event.preventDefault();
+          if (playing) pause(true);
+          else play(false, true);
+          return;
+        }
+        if (
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey &&
+          event.key &&
+          event.key.toLowerCase() === "r"
+        ) {
+          event.preventDefault();
+          play(true, true);
+          return;
+        }
+        var target = null;
+        if (event.key === "ArrowLeft") target = step - 1;
+        else if (event.key === "ArrowRight") target = step + 1;
+        else if (event.key === "Home") target = 0;
+        else if (event.key === "End") target = count;
+        if (target === null) return;
+        event.preventDefault();
+        pause(false);
+        render(target, true);
+      });
+
+      document.addEventListener("visibilitychange", function () {
+        if (document.visibilityState === "hidden" && playing) pause(false);
+      });
+
+      var isReduced = !!(reduce && reduce.matches);
+      if (reduce && reduce.addEventListener) {
+        reduce.addEventListener("change", function (event) {
+          if (event.matches && root.dataset.motionState !== "reduced") {
+            stepBeforeReduce = step;
+            resumeAfterReduce = playing;
+          }
+          pause(false);
+          if (event.matches) {
+            setControlsAvailable(false);
+            render(count, false);
+            root.dataset.frame = "static";
+            root.dataset.motionState = "reduced";
+            setStatus("Reduced motion · complete static frame");
+          } else if (staticOverride || root.dataset.motionMode === "none") {
+            setControlsAvailable(false);
+            render(count, false);
+            root.dataset.frame = "static";
+            root.dataset.motionState = "static";
+            setStatus("Static frame · complete diagram");
+          } else {
+            delete root.dataset.motionState;
+            setControlsAvailable(true);
+            render(stepBeforeReduce, false);
+            setStatus("Ready · step " + step + " of " + count);
+            if (resumeAfterReduce && root.dataset.motionMode === "reveal") {
+              play(false, false);
+            }
+            resumeAfterReduce = false;
+          }
+        });
+      }
+
+      if (staticOverride || root.dataset.motionMode === "none") {
+        pause(false);
+        setControlsAvailable(false);
+        render(count, false);
+        root.dataset.frame = "static";
+        root.dataset.motionState = "static";
+        setStatus("Static frame · complete diagram");
+      } else if (exactStep !== null) {
+        pause(false);
+        setControlsAvailable(false);
+        render(exactStep, false);
+        root.dataset.frame = "step";
+        root.dataset.motionState = "test";
+      } else if (isReduced) {
+        // Respect reduced motion by skipping autoplay and showing the complete
+        // diagram, while keeping manual step controls available.
+        pause(false);
+        setControlsAvailable(true);
+        render(count, false);
+        root.dataset.motionState = "reduced";
+        setStatus("Reduced motion · step " + count + " of " + count);
+      } else if (root.dataset.motionMode === "reveal") {
+        setControlsAvailable(true);
+        render(0, false);
+        play(false, false);
+      } else {
+        pause(false);
+        setControlsAvailable(true);
+        render(count, false);
+        setStatus("Ready · step " + count + " of " + count);
+      }
+      root.classList.add("motion-ready");
     });
   }
 

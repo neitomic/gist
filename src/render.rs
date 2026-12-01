@@ -579,6 +579,11 @@ const SVG_COMMON_ATTRS: &[&str] = &[
     "aria-describedby",
     "aria-hidden",
     "focusable",
+    "pathLength",
+    "data-motion-item",
+    "data-step",
+    "data-motion-decorative",
+    "data-motion-primitive",
 ];
 
 fn is_svg_local_fragment_only(value: &str) -> bool {
@@ -602,14 +607,55 @@ fn sanitize(html: &str, media_prefix: Option<&str>) -> String {
     let stripped = strip_head_and_outer_titles(html);
     let mut builder = ammonia::Builder::default();
     builder
-        .add_clean_content_tags(["foreignObject"])
+        .add_clean_content_tags(["foreignObject", "noscript"])
         .add_tags([
-            "div", "input", "section", "aside", "nav", "video", "audio", "source", "picture",
-            "figure", "figcaption",
+            "div",
+            "main",
+            "header",
+            "footer",
+            "article",
+            "button",
+            "input",
+            "section",
+            "aside",
+            "nav",
+            "video",
+            "audio",
+            "source",
+            "picture",
+            "figure",
+            "figcaption",
         ])
         .add_tags(SVG_TAGS.iter().copied())
         .add_generic_attributes(["class", "id"])
         .add_tag_attributes("input", ["type", "checked", "disabled"])
+        .add_tag_attributes(
+            "button",
+            ["type", "disabled", "data-motion-action", "aria-pressed", "aria-label"],
+        )
+        .add_tag_attributes(
+            "span",
+            [
+                "data-motion-status",
+                "data-motion-status-visible",
+                "data-motion-step-label",
+                "role",
+                "aria-live",
+                "aria-atomic",
+                "aria-hidden",
+            ],
+        )
+        .add_tag_attributes(
+            "p",
+            [
+                "data-motion-status",
+                "data-motion-status-visible",
+                "role",
+                "aria-live",
+                "aria-atomic",
+                "aria-hidden",
+            ],
+        )
         .add_tag_attributes("th", ["style"])
         .add_tag_attributes("td", ["style"])
         .add_tag_attributes("img", ["srcset"])
@@ -634,6 +680,25 @@ fn sanitize(html: &str, media_prefix: Option<&str>) -> String {
         )
         .filter_style_properties(["text-align"].into_iter().collect())
         .id_prefix(Some(""));
+
+    for container in ["main", "section", "div", "article", "figure"] {
+        builder.add_tag_attributes(
+            container,
+            [
+                "data-motion-root",
+                "data-motion-mode",
+                "data-step-count",
+                "data-step-current",
+                "data-frame",
+                "data-static-frame",
+                "data-motion-controls",
+                "role",
+                "aria-label",
+                "aria-hidden",
+                "hidden",
+            ],
+        );
+    }
 
     for &tag in SVG_TAGS {
         builder.add_tag_attributes(tag, SVG_COMMON_ATTRS.iter().copied());
@@ -1779,5 +1844,34 @@ graph TD
         assert!(out.html.contains("<rect x=\"10\""), "{}", out.html);
         // Fenced ```svg block stays a highlighted code block, not a rendered diagram.
         assert!(out.html.contains("syn-code"), "{}", out.html);
+    }
+
+    #[test]
+    fn diagram_design_motion_attributes_survive_while_script_and_noscript_strip() {
+        let html = r##"<main data-motion-root data-motion-mode="step" data-step-count="2" data-step-current="2" data-frame="static">
+            <svg viewBox="0 0 960 480" role="img">
+                <title>Request flow</title>
+                <g data-motion-item data-step="1" aria-label="Step 1"><rect width="100" height="50"/></g>
+                <path data-motion-item data-step="2" data-motion-decorative pathLength="1" class="draw-path" d="M10 10 H90"/>
+            </svg>
+            <div data-motion-controls role="group" aria-label="Playback">
+                <button type="button" data-motion-action="play" aria-pressed="false" onclick="alert(1)">Play</button>
+                <span data-motion-status-visible>Step <span data-motion-step-label>2</span> of 2</span>
+            </div>
+            <noscript><p>JS required</p></noscript>
+            <script data-diagram-controls>alert(2)</script>
+        </main>"##;
+        let View::Html(out) = render_body(Kind::Html, html.as_bytes()) else {
+            panic!("expected html");
+        };
+        assert!(out.html.contains("data-motion-root"), "{}", out.html);
+        assert!(out.html.contains("data-step-count=\"2\""), "{}", out.html);
+        assert!(out.html.contains("data-motion-item"), "{}", out.html);
+        assert!(out.html.contains("pathLength=\"1\""), "{}", out.html);
+        assert!(out.html.contains("data-motion-action=\"play\""), "{}", out.html);
+        assert!(out.html.contains("data-motion-step-label"), "{}", out.html);
+        assert!(!out.html.contains("alert("), "{}", out.html);
+        assert!(!out.html.contains("onclick"), "{}", out.html);
+        assert!(!out.html.contains("JS required"), "{}", out.html);
     }
 }

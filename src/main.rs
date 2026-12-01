@@ -204,6 +204,7 @@ fn router(app: App) -> Router {
         .route("/new", get(new_get))
         .route("/static/doc.js", get(doc_js))
         .route("/static/theme.js", get(theme_js))
+        .route("/static/mermaid.min.js", get(mermaid_js))
         .route("/static/fonts/{name}", get(static_font))
         .route("/d", post(create_multipart))
         .route("/d/{slug}", get(view_doc).put(put_doc))
@@ -270,7 +271,7 @@ async fn security_headers(req: Request<Body>, next: Next) -> Response {
     h.entry(header::HeaderName::from_static("content-security-policy"))
         .or_insert_with(|| {
             HeaderValue::from_static(
-                "default-src 'self'; img-src 'self' data: https:; style-src 'unsafe-inline'; script-src 'self' https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js 'wasm-unsafe-eval'; object-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+                "default-src 'self'; img-src 'self' data: https:; style-src 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; base-uri 'none'; frame-ancestors 'none'",
             )
         });
     h.insert(
@@ -381,6 +382,22 @@ async fn doc_js() -> impl IntoResponse {
 
 async fn theme_js() -> impl IntoResponse {
     js_file(include_str!("../static/theme.js"))
+}
+
+async fn mermaid_js() -> impl IntoResponse {
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/javascript; charset=utf-8"),
+            ),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=86400"),
+            ),
+        ],
+        include_str!("../static/mermaid.min.js"),
+    )
 }
 
 async fn static_font(Path(name): Path<String>) -> Response {
@@ -2669,9 +2686,22 @@ mod tests {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("");
         assert!(
-            main_csp.contains("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"),
+            main_csp.contains("script-src 'self' 'wasm-unsafe-eval'"),
             "{main_csp}"
         );
+        assert!(!main_csp.contains("jsdelivr"), "{main_csp}");
+
+        let mermaid_res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/static/mermaid.min.js")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(mermaid_res.status(), StatusCode::OK);
 
         let res = app
             .clone()

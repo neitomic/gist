@@ -223,6 +223,6 @@ Inside the container the process listens on all interfaces; keep the published p
 - Body size is capped.
 - Slugs cannot escape the data directory.
 - HTML is sanitized. User documents cannot run script.
-- Every page loads `/static/theme.js` for the appearance picker. The document viewer also loads `/static/doc.js` for the code-theme picker, copy buttons, and TOC highlighting. Mermaid diagrams pull `mermaid.min.js` from jsDelivr. CSP allows only those script sources.
+- Every page loads `/static/theme.js` for the appearance picker. The document viewer also loads `/static/doc.js` (code-theme picker, copy buttons, TOC highlighting, zoom/comments, and the built-in `diagram-design` motion controller) and self-hosted `/static/mermaid.min.js` when Mermaid blocks are present. CSP enforces `script-src 'self'` with no external script CDNs.
 
 This is a personal inbox, not a multi-user product. Treat the token like a password.
