@@ -520,11 +520,13 @@ article.doc .copy-btn {
   text-transform: none; letter-spacing: 0;
 }
 article.doc .copy-btn:hover { color: var(--ink); border-color: var(--line-strong); }
-article.doc .mermaid-wrap {
+article.doc .mermaid-wrap,
+article.doc .diagram-wrap {
   margin: 1.6em 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-md);
   background: var(--bg); overflow: hidden; text-align: center; max-width: 100%;
 }
-article.doc .mermaid-wrap svg { max-width: 100%; height: auto; }
+article.doc .mermaid-wrap svg,
+article.doc .diagram-wrap svg { max-width: 100%; height: auto; }
 article.doc .eyebrow, article.doc .header-eyebrow {
   font-family: var(--mono); font-size: 0.72rem; letter-spacing: 0.14em;
   text-transform: uppercase; color: var(--muted); margin: 0 0 0.45em;
@@ -697,6 +699,7 @@ article.doc audio { width: 100%; }
 }
 .mermaid-viewport.is-panning { cursor: grabbing; }
 .mermaid-stage { display: inline-block; position: relative; text-align: left; vertical-align: top; }
+.diagram-wrap.is-zoomable svg,
 .mermaid-wrap.is-zoomable svg {
   max-width: none !important; max-height: none !important;
   height: auto; border-radius: 0; display: block;
@@ -705,12 +708,14 @@ article.doc audio { width: 100%; }
   position: fixed; inset: 0; z-index: 90;
   background: color-mix(in srgb, var(--ink) 50%, transparent);
 }
+.diagram-wrap.is-expanded,
 .mermaid-wrap.is-expanded {
   position: fixed; inset: 4vh 4vw; z-index: 91; margin: 0; max-width: none;
   display: flex; flex-direction: column; background: var(--paper);
   border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
   box-shadow: 0 12px 40px color-mix(in srgb, var(--ink) 25%, transparent);
 }
+.diagram-wrap.is-expanded .mermaid-viewport,
 .mermaid-wrap.is-expanded .mermaid-viewport { flex: 1; max-height: none; min-height: 0; }
 body.has-mermaid-overlay { overflow: hidden; }
 .table-wrap {
@@ -827,16 +832,22 @@ mark.gist-comment {
 mark.gist-comment:hover, mark.gist-comment.is-active { background: var(--accent-mark-active); }
 .g-block.has-comment-changed { box-shadow: inset 3px 0 0 var(--accent); padding-left: 10px; }
 .g-block.has-comment-media img,
-.g-block.has-comment-media.mermaid-wrap {
+.g-block.has-comment-media.mermaid-wrap,
+.g-block.has-comment-media.diagram-wrap,
+.g-block.has-comment-media .diagram-wrap {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent);
   transition: box-shadow 140ms ease;
 }
 .g-block.has-comment-media.is-active img,
-.g-block.has-comment-media.mermaid-wrap.is-active {
+.g-block.has-comment-media.mermaid-wrap.is-active,
+.g-block.has-comment-media.diagram-wrap.is-active,
+.g-block.has-comment-media.is-active .diagram-wrap {
   box-shadow: 0 0 0 2.5px var(--accent);
 }
 html[data-comments="off"] .g-block.has-comment-media img,
-html[data-comments="off"] .g-block.has-comment-media.mermaid-wrap { box-shadow: none; }
+html[data-comments="off"] .g-block.has-comment-media.mermaid-wrap,
+html[data-comments="off"] .g-block.has-comment-media.diagram-wrap,
+html[data-comments="off"] .g-block.has-comment-media .diagram-wrap { box-shadow: none; }
 
 .comment-rail { position: relative; min-width: 0; }
 .comment-rail-cards { position: relative; }
@@ -996,12 +1007,14 @@ code.inline { font-family: var(--mono); font-size: 0.84em; background: var(--sub
     overflow: visible; white-space: pre-wrap;
   }
   .table-wrap { overflow: visible; border: 0; }
-  article.doc .code-block, article.doc .mermaid-wrap, article.doc img,
+  article.doc .code-block, article.doc .mermaid-wrap, article.doc .diagram-wrap, article.doc img,
   article.doc table, img.preview { break-inside: avoid; }
   .mermaid-viewport { max-height: none; overflow: visible; padding: 0; cursor: default; }
-  article.doc .mermaid-wrap, .mermaid-wrap.is-expanded {
+  article.doc .mermaid-wrap, .mermaid-wrap.is-expanded,
+  article.doc .diagram-wrap, .diagram-wrap.is-expanded {
     position: static; inset: auto; box-shadow: none; overflow: visible;
   }
+  .diagram-wrap.is-zoomable svg,
   .mermaid-wrap.is-zoomable svg { max-width: 100% !important; transform: none !important; }
   embed.pdf, iframe.pdf { display: none; }
   @page { margin: 14mm; }
@@ -1020,6 +1033,7 @@ code.inline { font-family: var(--mono); font-size: 0.84em; background: var(--sub
   .row-end { padding-right: 12px; }
   .crumb { display: none; }
   .pager { flex-wrap: wrap; }
+  .diagram-wrap.is-expanded,
   .mermaid-wrap.is-expanded { inset: 8px; border-radius: 10px; }
 }
 "#;

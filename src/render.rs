@@ -922,7 +922,7 @@ fn find_close_tag(lower: &str, from: usize, name: &str) -> Option<usize> {
 
 /// Namespace internal SVG ids (`<defs>`, `<marker>`, `<pattern>`, `<title>`, etc.)
 /// per `<svg>` block so multiple inline diagrams in one document never collide,
-/// and wrap diagram SVGs in `.mermaid-wrap.svg-diagram-wrap` for zoom/pan/comment.
+/// and wrap diagram SVGs in `.diagram-wrap` for zoom/pan/comment.
 fn postprocess_svgs(html: String) -> String {
     let lower = html.to_ascii_lowercase();
     if !lower.contains("<svg") {
@@ -992,12 +992,12 @@ fn postprocess_svgs(html: String) -> String {
             let title = extract_svg_title(svg_block, open_tag);
             if let Some(title) = title {
                 out.push_str(&format!(
-                    "<div class=\"mermaid-wrap svg-diagram-wrap\" data-diagram-title=\"{}\">{}</div>",
+                    "<div class=\"diagram-wrap\" data-diagram-title=\"{}\">{}</div>",
                     esc(&title),
                     namespaced
                 ));
             } else {
-                out.push_str("<div class=\"mermaid-wrap svg-diagram-wrap\">");
+                out.push_str("<div class=\"diagram-wrap\">");
                 out.push_str(&namespaced);
                 out.push_str("</div>");
             }
@@ -1784,7 +1784,8 @@ graph TD
         };
         assert!(!out.html.contains("Page Head Title"), "{}", out.html);
         assert!(!out.html.contains("<style"), "{}", out.html);
-        assert!(out.html.contains("svg-diagram-wrap"), "{}", out.html);
+        assert!(out.html.contains("class=\"diagram-wrap\""), "{}", out.html);
+        assert!(!out.html.contains("mermaid-wrap"), "{}", out.html);
         assert!(
             out.html.contains("data-diagram-title=\"Content site\""),
             "{}",
@@ -1809,7 +1810,7 @@ graph TD
         assert!(out.html.contains("id=\"svg-2-arrow\""), "{}", out.html);
         assert!(out.html.contains("marker-end=\"url(#svg-2-arrow)\""), "{}", out.html);
         // Small 24x24 icon without role="img" is NOT wrapped as a diagram.
-        assert_eq!(out.html.matches("svg-diagram-wrap").count(), 2, "{}", out.html);
+        assert_eq!(out.html.matches("class=\"diagram-wrap\"").count(), 2, "{}", out.html);
     }
 
     #[test]
@@ -1839,7 +1840,7 @@ graph TD
         let View::Html(out) = render_body(Kind::Markdown, md.as_bytes()) else {
             panic!("expected html");
         };
-        assert_eq!(out.html.matches("svg-diagram-wrap").count(), 1, "{}", out.html);
+        assert_eq!(out.html.matches("class=\"diagram-wrap\"").count(), 1, "{}", out.html);
         assert!(out.html.contains("marker-end=\"url(#svg-1-arrow)\""), "{}", out.html);
         assert!(out.html.contains("<rect x=\"10\""), "{}", out.html);
         // Fenced ```svg block stays a highlighted code block, not a rendered diagram.

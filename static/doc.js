@@ -380,7 +380,7 @@
   }
 
   function wireInlineSvgs() {
-    document.querySelectorAll("article.doc .svg-diagram-wrap").forEach(function (wrap) {
+    document.querySelectorAll("article.doc .diagram-wrap").forEach(function (wrap) {
       if (wrap.querySelector("svg")) enhanceMermaid(wrap);
     });
   }
@@ -1153,14 +1153,18 @@
       }
     }
 
+    function isDiagramWrap(el) {
+      return !!(el && (el.classList.contains("mermaid-wrap") || el.classList.contains("diagram-wrap")));
+    }
+
     function isMediaBlock(block) {
       if (!block) return false;
-      return block.classList.contains("mermaid-wrap") || !!block.querySelector(".mermaid-wrap, img, video, audio");
+      return isDiagramWrap(block) || !!block.querySelector(".mermaid-wrap, .diagram-wrap, img, video, audio");
     }
 
     function mediaKindLabel(block) {
       if (!block) return "On this passage";
-      if (block.classList.contains("mermaid-wrap") || block.querySelector(".mermaid-wrap")) return "On this diagram";
+      if (isDiagramWrap(block) || block.querySelector(".mermaid-wrap, .diagram-wrap")) return "On this diagram";
       if (block.querySelector("img, video, audio")) return "On this image";
       return "On this passage";
     }
@@ -1232,7 +1236,7 @@
           c._where = "lost";
           return;
         }
-        var range = isMediaBlock(block) && block.classList.contains("mermaid-wrap")
+        var range = isMediaBlock(block) && isDiagramWrap(block)
           ? null
           : findQuote(block, c.quote, c.prefix, c.suffix);
         if (!range) {
@@ -1566,7 +1570,7 @@
       if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
       var range = sel.getRangeAt(0);
       if (!article.contains(range.commonAncestorContainer)) return null;
-      if (inside(range.startContainer, ".mermaid-wrap, .comment-card, .comment-compose")) return null;
+      if (inside(range.startContainer, ".mermaid-wrap, .diagram-wrap, .comment-card, .comment-compose")) return null;
       var startBlock = blockOf(range.startContainer);
       var endBlock = blockOf(range.endContainer);
       if (!startBlock || startBlock !== endBlock) return null;

@@ -2839,9 +2839,11 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let page = body_string(res).await;
-        assert!(page.contains("svg-diagram-wrap"), "{page}");
-        assert!(page.contains("data-diagram-title=\"Core Architecture\""), "{page}");
-        assert!(page.contains("data-block=\"b2\""), "{page}");
+        let article = page.split("<article class=\"doc\"").nth(1).unwrap_or("");
+        assert!(article.contains("diagram-wrap"), "{article}");
+        assert!(!article.contains("mermaid-wrap"), "{article}");
+        assert!(article.contains("data-diagram-title=\"Core Architecture\""), "{article}");
+        assert!(article.contains("data-block=\"b2\""), "{article}");
         let _ = std::fs::remove_dir_all(dir);
     }
 
