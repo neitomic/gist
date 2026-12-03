@@ -1982,6 +1982,9 @@ mod tests {
         assert!(js.contains("enhanceMermaid"));
         assert!(js.contains("mermaid-viewport"));
         assert!(js.contains("is-expanded"));
+        assert!(js.contains("is-controls-visible"));
+        assert!(js.contains("showDiagramControls"));
+        assert!(js.contains("hideDiagramControls"));
         assert!(js.contains("wireMermaidZoom"));
         assert!(js.contains("wireImageZoom"));
         assert!(js.contains("img-stage"));

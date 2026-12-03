@@ -65,6 +65,10 @@
   });
 
   var expandedMermaid = null;
+  var activeDiagramControls = null;
+  var diagramOutsideWired = false;
+  var MOUSE_HIDE_MS = 2200;
+  var TOUCH_HIDE_MS = 3000;
 
   function wireDocMenu() {
     var btn = document.getElementById("doc-more-btn");
@@ -669,11 +673,94 @@
     obs.observe(wrap, { childList: true, subtree: true });
   }
 
+  function ensureDiagramOutsideListener() {
+    if (diagramOutsideWired) return;
+    diagramOutsideWired = true;
+    var lastScrollY = window.scrollY || 0;
+    document.addEventListener("pointerdown", function (e) {
+      if (
+        activeDiagramControls &&
+        !activeDiagramControls.wrap.contains(e.target)
+      ) {
+        hideDiagramControls(activeDiagramControls);
+      }
+    });
+    window.addEventListener(
+      "scroll",
+      function () {
+        var y = window.scrollY || 0;
+        var delta = Math.abs(y - lastScrollY);
+        lastScrollY = y;
+        if (delta < 12) return;
+        if (!activeDiagramControls || activeDiagramControls.expanded) return;
+        activeDiagramControls.toolbarHovered = false;
+        hideDiagramControls(activeDiagramControls);
+      },
+      { passive: true }
+    );
+  }
+
+  function clearDiagramHideTimer(state) {
+    if (state.hideTimer) {
+      clearTimeout(state.hideTimer);
+      state.hideTimer = null;
+    }
+  }
+
+  function toolbarHasVisibleFocus(state) {
+    if (!state.toolbar) return false;
+    try {
+      return !!state.toolbar.querySelector(":focus-visible");
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function scheduleDiagramHide(state, delay) {
+    clearDiagramHideTimer(state);
+    if (!state.controlsVisible) return;
+    if (state.toolbarHovered || toolbarHasVisibleFocus(state)) return;
+    state.hideTimer = setTimeout(function () {
+      state.hideTimer = null;
+      if (state.toolbarHovered || toolbarHasVisibleFocus(state)) return;
+      hideDiagramControls(state);
+    }, delay);
+  }
+
+  function showDiagramControls(state, delay) {
+    if (activeDiagramControls && activeDiagramControls !== state) {
+      hideDiagramControls(activeDiagramControls);
+    }
+    state.controlsVisible = true;
+    state.wrap.classList.add("is-controls-visible");
+    activeDiagramControls = state;
+    scheduleDiagramHide(state, delay || TOUCH_HIDE_MS);
+  }
+
+  function hideDiagramControls(state) {
+    clearDiagramHideTimer(state);
+    state.controlsVisible = false;
+    state.wrap.classList.remove("is-controls-visible");
+    if (activeDiagramControls === state) activeDiagramControls = null;
+    var active = document.activeElement;
+    if (
+      active &&
+      state.toolbar &&
+      state.toolbar.contains(active) &&
+      !toolbarHasVisibleFocus(state)
+    ) {
+      try {
+        active.blur();
+      } catch (e) {}
+    }
+  }
+
   function enhanceMermaid(wrap) {
     if (!wrap || wrap.classList.contains("is-zoomable")) return;
     var svg = wrap.querySelector("svg");
     if (!svg) return;
     wrap.classList.add("is-zoomable");
+    ensureDiagramOutsideListener();
 
     var toolbar = document.createElement("div");
     toolbar.className = "mermaid-toolbar";
@@ -721,6 +808,7 @@
 
     var state = {
       wrap: wrap,
+      toolbar: toolbar,
       svg: svg,
       viewport: viewport,
       stage: stage,
@@ -736,6 +824,16 @@
       pointers: {},
       pan: null,
       pinch: null,
+      controlsVisible: false,
+      hideTimer: null,
+      toolbarHovered: false,
+      toolbarPointerDown: false,
+      lastToolbarPointerType: "",
+      revealedByTapAt: 0,
+      lastMouse: null,
+      mouseWakeAnchor: null,
+      tap: null,
+      suppressClickUntil: 0,
     };
     state.fit = computeFit(state);
     state.scale = state.fit;
@@ -747,14 +845,119 @@
       applyMermaidLayout(state);
     });
 
+    function keepControlsAfterAction() {
+      showDiagramControls(
+        state,
+        state.lastToolbarPointerType === "mouse" ? MOUSE_HIDE_MS : TOUCH_HIDE_MS
+      );
+    }
+
+    toolbar.addEventListener(
+      "click",
+      function (e) {
+        if (
+          !state.toolbarPointerDown &&
+          e.detail !== 0 &&
+          Date.now() - state.revealedByTapAt < 400
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      },
+      true
+    );
+    toolbar.addEventListener("pointerdown", function (e) {
+      state.toolbarPointerDown = true;
+      state.lastToolbarPointerType = e.pointerType || "";
+      if (e.pointerType === "mouse") {
+        state.toolbarHovered = true;
+        showDiagramControls(state, MOUSE_HIDE_MS);
+      } else {
+        showDiagramControls(state, TOUCH_HIDE_MS);
+      }
+    });
+    toolbar.addEventListener("pointerenter", function (e) {
+      if (e.pointerType !== "mouse") return;
+      state.toolbarHovered = true;
+      clearDiagramHideTimer(state);
+    });
+    toolbar.addEventListener("pointermove", function (e) {
+      if (e.pointerType !== "mouse") return;
+      state.toolbarHovered = true;
+      clearDiagramHideTimer(state);
+    });
+    toolbar.addEventListener("pointerleave", function (e) {
+      if (e.pointerType !== "mouse") return;
+      state.toolbarHovered = false;
+      scheduleDiagramHide(state, MOUSE_HIDE_MS);
+    });
+    toolbar.addEventListener("focusin", function () {
+      if (toolbarHasVisibleFocus(state)) {
+        showDiagramControls(state, TOUCH_HIDE_MS);
+      }
+    });
+    toolbar.addEventListener("focusout", function (e) {
+      if (e.relatedTarget && toolbar.contains(e.relatedTarget)) return;
+      if (state.toolbarHovered) return;
+      if (e.relatedTarget && !wrap.contains(e.relatedTarget)) {
+        hideDiagramControls(state);
+      } else if (state.controlsVisible) {
+        scheduleDiagramHide(
+          state,
+          state.lastToolbarPointerType === "mouse" ? MOUSE_HIDE_MS : TOUCH_HIDE_MS
+        );
+      }
+    });
+
+    wrap.addEventListener("pointerenter", function (e) {
+      if (e.pointerType !== "mouse") return;
+      if (Object.keys(state.pointers).length > 0) return;
+      state.lastMouse = { x: e.clientX, y: e.clientY };
+      state.mouseWakeAnchor = null;
+      if (toolbar.contains(e.target)) state.toolbarHovered = true;
+      showDiagramControls(state, MOUSE_HIDE_MS);
+    });
+    wrap.addEventListener("pointermove", function (e) {
+      if (e.pointerType !== "mouse") return;
+      if (Object.keys(state.pointers).length > 0) return;
+      if (toolbar.contains(e.target)) {
+        state.toolbarHovered = true;
+        showDiagramControls(state, MOUSE_HIDE_MS);
+        return;
+      }
+      if (state.mouseWakeAnchor) {
+        var wx = e.clientX - state.mouseWakeAnchor.x;
+        var wy = e.clientY - state.mouseWakeAnchor.y;
+        if (wx * wx + wy * wy < 144) return;
+        state.mouseWakeAnchor = null;
+      }
+      if (state.lastMouse) {
+        var dx = e.clientX - state.lastMouse.x;
+        var dy = e.clientY - state.lastMouse.y;
+        if (dx * dx + dy * dy < 9) return;
+      }
+      state.lastMouse = { x: e.clientX, y: e.clientY };
+      showDiagramControls(state, MOUSE_HIDE_MS);
+    });
+    wrap.addEventListener("pointerleave", function (e) {
+      if (e.pointerType !== "mouse") return;
+      state.toolbarHovered = false;
+      state.lastMouse = null;
+      state.mouseWakeAnchor = null;
+      hideDiagramControls(state);
+    });
+
     btnOut.addEventListener("click", function () {
       zoomMermaid(state, 1 / 1.25);
+      keepControlsAfterAction();
     });
     btnIn.addEventListener("click", function () {
       zoomMermaid(state, 1.25);
+      keepControlsAfterAction();
     });
     btnReset.addEventListener("click", function () {
       resetMermaid(state);
+      keepControlsAfterAction();
     });
     btnExpand.addEventListener("click", function () {
       if (state.expanded) collapseMermaid(state);
@@ -764,6 +967,7 @@
       btnComment.addEventListener("click", function (e) {
         e.preventDefault();
         e.stopPropagation();
+        hideDiagramControls(state);
         if (state.expanded) collapseMermaid(state);
         if (openCommentForElement) {
           var titleEl = svg.querySelector("title");
@@ -787,13 +991,35 @@
         var factor =
           e.deltaMode === 0 ? Math.exp(-e.deltaY * 0.01) : e.deltaY < 0 ? 1.2 : 1 / 1.2;
         zoomMermaidAt(state, factor, e.clientX, e.clientY);
+        showDiagramControls(state, MOUSE_HIDE_MS);
       },
       { passive: false }
     );
 
+    viewport.addEventListener("click", function (e) {
+      if (Date.now() < state.suppressClickUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    });
+
     viewport.addEventListener("pointerdown", function (e) {
       if (e.button !== 0 && e.pointerType === "mouse") return;
       state.pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+      if (Object.keys(state.pointers).length === 1) {
+        state.tap = {
+          id: e.pointerId,
+          x: e.clientX,
+          y: e.clientY,
+          moved: false,
+          time: Date.now(),
+          pointerType: e.pointerType || "",
+          link: !!(e.target && e.target.closest && e.target.closest("a[href]")),
+        };
+      } else {
+        state.tap = null;
+        if (state.controlsVisible) hideDiagramControls(state);
+      }
       try {
         viewport.setPointerCapture(e.pointerId);
       } catch (err) {}
@@ -802,14 +1028,70 @@
     viewport.addEventListener("pointermove", function (e) {
       if (!state.pointers[e.pointerId]) return;
       state.pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+      if (state.tap && state.tap.id === e.pointerId && !state.tap.moved) {
+        var dx = e.clientX - state.tap.x;
+        var dy = e.clientY - state.tap.y;
+        if (dx * dx + dy * dy > 64) {
+          state.tap.moved = true;
+          if (state.controlsVisible) hideDiagramControls(state);
+        }
+      }
       mermaidGestureMove(state);
     });
-    function pointerEnd(e) {
+    function pointerEnd(e, cancelled) {
+      var remainingBefore = Object.keys(state.pointers).length;
+      var tap = state.tap;
+      var wasActive = !!state.pointers[e.pointerId];
       delete state.pointers[e.pointerId];
       mermaidGestureEnd(state);
+      if (!wasActive) return;
+      if (tap && tap.id === e.pointerId) {
+        state.tap = null;
+        if (
+          !cancelled &&
+          !tap.moved &&
+          !tap.link &&
+          remainingBefore === 1 &&
+          Date.now() - tap.time < 500
+        ) {
+          if (tap.pointerType === "mouse") {
+            if (state.controlsVisible) {
+              hideDiagramControls(state);
+              state.mouseWakeAnchor = { x: e.clientX, y: e.clientY };
+              state.lastMouse = { x: e.clientX, y: e.clientY };
+            } else {
+              state.mouseWakeAnchor = null;
+              state.lastMouse = { x: e.clientX, y: e.clientY };
+              state.revealedByTapAt = Date.now();
+              state.toolbarPointerDown = false;
+              showDiagramControls(state, MOUSE_HIDE_MS);
+            }
+          } else {
+            if (state.controlsVisible) {
+              hideDiagramControls(state);
+            } else {
+              state.revealedByTapAt = Date.now();
+              state.toolbarPointerDown = false;
+              showDiagramControls(state, TOUCH_HIDE_MS);
+            }
+          }
+        } else if (tap.moved) {
+          state.suppressClickUntil = Date.now() + 300;
+          if (tap.pointerType === "mouse") {
+            state.mouseWakeAnchor = { x: e.clientX, y: e.clientY };
+            state.lastMouse = { x: e.clientX, y: e.clientY };
+          }
+        }
+      } else if (remainingBefore >= 2) {
+        state.suppressClickUntil = Date.now() + 300;
+      }
     }
-    viewport.addEventListener("pointerup", pointerEnd);
-    viewport.addEventListener("pointercancel", pointerEnd);
+    viewport.addEventListener("pointerup", function (e) {
+      pointerEnd(e, false);
+    });
+    viewport.addEventListener("pointercancel", function (e) {
+      pointerEnd(e, true);
+    });
 
     state.onKey = function (e) {
       if (e.key === "Escape") {
@@ -818,12 +1100,15 @@
       } else if (e.key === "+" || e.key === "=") {
         e.preventDefault();
         zoomMermaid(state, 1.25);
+        showDiagramControls(state, MOUSE_HIDE_MS);
       } else if (e.key === "-" || e.key === "_") {
         e.preventDefault();
         zoomMermaid(state, 1 / 1.25);
+        showDiagramControls(state, MOUSE_HIDE_MS);
       } else if (e.key === "0") {
         e.preventDefault();
         resetMermaid(state);
+        showDiagramControls(state, MOUSE_HIDE_MS);
       }
     };
 
@@ -1025,6 +1310,10 @@
     state.expandBtn.setAttribute("aria-label", "Close expanded diagram");
     state.expandBtn.title = "Close expanded diagram";
     state.expandBtn.setAttribute("aria-expanded", "true");
+    state.toolbarHovered = false;
+    state.lastMouse = null;
+    state.mouseWakeAnchor = null;
+    showDiagramControls(state, TOUCH_HIDE_MS);
     document.addEventListener("keydown", state.onKey);
     state.fit = computeFit(state);
     state.scale = state.fit;
@@ -1057,6 +1346,10 @@
     state.expandBtn.setAttribute("aria-label", "Expand diagram");
     state.expandBtn.title = "Expand diagram";
     state.expandBtn.setAttribute("aria-expanded", "false");
+    state.toolbarHovered = false;
+    state.lastMouse = null;
+    state.mouseWakeAnchor = null;
+    hideDiagramControls(state);
     state.fit = computeFit(state);
     state.scale = state.prevScale;
     applyMermaidLayout(state);

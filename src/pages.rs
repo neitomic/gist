@@ -653,11 +653,13 @@ article.doc figcaption { font-size: 0.84rem; color: var(--muted); margin-top: 8p
   border: 1px solid var(--line); background: color-mix(in srgb, var(--paper) 92%, transparent);
   backdrop-filter: blur(6px); color: var(--ink); border-radius: 999px;
   padding: 4px 10px; font: 550 0.74rem/1.3 var(--sans); box-shadow: var(--shadow-sm);
-  opacity: 0; transition: opacity 140ms ease, border-color 140ms ease;
+  opacity: 0; pointer-events: none;
+  transition: opacity 140ms ease, border-color 140ms ease;
 }
-.img-wrap:hover .img-comment-btn,
-.img-wrap:focus-within .img-comment-btn,
-.img-comment-btn:focus-visible { opacity: 1; }
+@media (hover: hover) {
+  .img-wrap:hover .img-comment-btn { opacity: 1; pointer-events: auto; }
+}
+.img-comment-btn:focus-visible { opacity: 1; pointer-events: auto; }
 .img-comment-btn:hover { border-color: var(--accent); color: var(--accent); }
 html[data-comments="off"] .img-comment-btn,
 html[data-comments="off"] .mermaid-btn[data-act="comment"] { display: none; }
@@ -688,31 +690,34 @@ article.doc audio { width: 100%; }
 .mermaid-toolbar {
   position: absolute; top: 10px; right: 10px; z-index: 4;
   display: inline-flex; align-items: center; gap: 2px;
+  max-width: calc(100% - 20px); overflow-x: auto; scrollbar-width: none;
   padding: 3px 4px;
   border: 1px solid var(--line); border-radius: 999px;
   background: color-mix(in srgb, var(--paper) 90%, transparent);
   backdrop-filter: blur(8px);
   box-shadow: var(--shadow-sm);
   font-family: var(--sans);
-  opacity: 0; transition: opacity 150ms ease;
+  opacity: 0; pointer-events: none;
+  transform: translateY(-3px);
+  transition: opacity 180ms ease, transform 180ms ease;
 }
-.mermaid-wrap:hover .mermaid-toolbar,
-.mermaid-wrap:focus-within .mermaid-toolbar,
-.mermaid-wrap.is-expanded .mermaid-toolbar,
-.diagram-wrap:hover .mermaid-toolbar,
-.diagram-wrap:focus-within .mermaid-toolbar,
-.diagram-wrap.is-expanded .mermaid-toolbar { opacity: 1; }
-@media (hover: none) {
-  .mermaid-toolbar { opacity: 0.92; }
+.mermaid-toolbar::-webkit-scrollbar { display: none; }
+.mermaid-wrap.is-controls-visible .mermaid-toolbar,
+.diagram-wrap.is-controls-visible .mermaid-toolbar,
+.mermaid-toolbar:has(:focus-visible) {
+  opacity: 1; pointer-events: auto; transform: translateY(0);
+}
+@media (prefers-reduced-motion: reduce) {
+  .mermaid-toolbar { transform: none; transition: opacity 120ms ease; }
 }
 .mermaid-toolbar .mermaid-zoom-label {
-  min-width: 2.9em; text-align: center; font-size: 0.7rem; color: var(--muted);
+  flex: none; min-width: 2.9em; text-align: center; font-size: 0.7rem; color: var(--muted);
   font-variant-numeric: tabular-nums; user-select: none;
 }
 .mermaid-btn {
-  border: 0; background: transparent;
+  flex: none; border: 0; background: transparent;
   color: var(--muted); border-radius: 999px; padding: 3px 7px;
-  font: 500 0.72rem/1.2 var(--sans); cursor: pointer;
+  font: 500 0.72rem/1.2 var(--sans); white-space: nowrap; cursor: pointer;
   transition: color 120ms ease, background 120ms ease;
 }
 .mermaid-btn:hover, .mermaid-btn:focus-visible {
@@ -1070,6 +1075,9 @@ code.inline { font-family: var(--mono); font-size: 0.84em; background: var(--sub
   .pager { flex-wrap: wrap; }
   .diagram-wrap.is-expanded,
   .mermaid-wrap.is-expanded { inset: 8px; border-radius: 10px; }
+  .mermaid-toolbar { top: 8px; right: 8px; max-width: calc(100% - 16px); }
+  .mermaid-btn { padding: 4px 6px; }
+  .mermaid-btn[data-act="comment"] { padding: 4px 8px 4px 7px; }
 }
 "#;
 
@@ -2081,6 +2089,10 @@ mod tests {
     fn mermaid_diagrams_have_zoom_styles() {
         let html = login(None, None);
         assert!(html.contains(".mermaid-toolbar"));
+        assert!(html.contains(".mermaid-wrap.is-controls-visible .mermaid-toolbar"));
+        assert!(html.contains(".diagram-wrap.is-controls-visible .mermaid-toolbar"));
+        assert!(html.contains(".mermaid-toolbar:has(:focus-visible)"));
+        assert!(!html.contains("@media (hover: none)"));
         assert!(html.contains(".mermaid-viewport"));
         assert!(html.contains(".mermaid-wrap.is-zoomable svg {"));
         assert!(html.contains(".mermaid-wrap.is-expanded"));
