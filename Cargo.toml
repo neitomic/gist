@@ -16,7 +16,7 @@ publish = false
 ammonia = "4"
 axum = { version = "0.8", features = ["form", "macros", "multipart"] }
 axum-extra = { version = "0.10", features = ["cookie"] }
-base64 = "0.22"
+base64 = "0.23"
 bytes = "1"
 clap = { version = "4", features = ["derive"] }
 mime_guess = "2"
