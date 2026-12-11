@@ -30,7 +30,7 @@ time = { version = "0.3", features = ["formatting", "macros", "parsing", "serde"
 unicode-normalization = "0.1.25"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "rt-multi-thread", "signal"] }
 tower = "0.5"
-tower-http = { version = "0.6", features = ["limit", "trace"] }
+tower-http = { version = "0.7", features = ["limit", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ureq = "2"
