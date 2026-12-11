@@ -44,6 +44,10 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,id=gist-cargo-registry-$
     install -Dm755 "target/${rust_target}/release/gist" /out/gist
 
 FROM debian:bookworm-slim
+LABEL org.opencontainers.image.title="gist" \
+      org.opencontainers.image.description="A small token-gated document inbox for AI coding agents" \
+      org.opencontainers.image.source="https://github.com/neitomic/gist" \
+      org.opencontainers.image.licenses="MIT"
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \

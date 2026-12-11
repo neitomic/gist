@@ -7,7 +7,6 @@ services:
     environment:
       GIST_BIND: 0.0.0.0:8787
       GIST_DATA: /data
-      GIST_PUBLIC_URL: https://gist.example.com
     volumes:
       - gist-data:/data
     ports:

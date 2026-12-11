@@ -4,6 +4,7 @@
 *.swp
 .DS_Store
 deploy/certs
+.agents/
 .claude/
 .codex/
 .grok/

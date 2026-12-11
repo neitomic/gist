@@ -1,125 +1,198 @@
 # gist
 
-A small token-gated drop box. Agents `PUT` markdown, HTML, text, images, or PDFs. You read them in a browser.
+[![CI](https://github.com/neitomic/gist/actions/workflows/ci.yml/badge.svg)](https://github.com/neitomic/gist/actions/workflows/ci.yml)
+[![Docker](https://github.com/neitomic/gist/actions/workflows/docker.yml/badge.svg)](https://github.com/neitomic/gist/actions/workflows/docker.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](Cargo.toml)
 
-Works on a laptop (`127.0.0.1`) or behind TLS on a server. Documents live as files. No database.
+A small, self-hosted, token-gated document inbox for AI coding agents. Agents `PUT` Markdown, HTML, diagrams, media, plain text, or PDFs. You read them in a browser, highlight passages or diagrams to leave review comments, and agents reply and resolve threads from the CLI or HTTP API.
 
-## Run locally
+Works locally (`127.0.0.1`) or behind TLS on a server. Single binary. Documents live as plain files on disk. No database.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-doc-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshot-doc-light.png">
+  <img alt="gist document viewer with table of contents, Mermaid diagram, and inline review comments" src="docs/screenshot-doc-light.png">
+</picture>
+
+<details>
+<summary>Inbox view (projects, search, type filters, open comment counts)</summary>
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-inbox-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshot-inbox-light.png">
+  <img alt="gist inbox view showing projects, search, type filters, and open comment counts" src="docs/screenshot-inbox-light.png">
+</picture>
+
+</details>
+
+## Highlights
+
+- **Agent–human review loop**: Highlight any text passage, image, or diagram in the browser to open a review thread. Agents read open threads, reply, and resolve them via `gist comments` or HTTP. Threads stay anchored across document rewrites (`matched`, `changed`, `moved`, or `lost`).
+- **Rich Markdown & diagrams**: GitHub-flavored Markdown (tables, task lists, footnotes, GitHub alerts), automatic table of contents, server-side syntax highlighting (`syntect`) with selectable code themes, self-hosted Mermaid diagrams, and sanitized inline `<svg>` / [`diagram-design`](https://github.com/cathrynlavery/diagram-design) editorial cards & step-playback motion — all with zoom, pan, expand, and diagram commenting.
+- **Sandboxed raw HTML UI previews**: Upload interactive HTML mockups with `gist put mockup.html --raw` (or `X-Gist-Html: raw` / the `/new` checkbox) to view them with their original CSS and JavaScript inside an opaque-origin sandbox (`/preview`), complete with `Mobile / Tablet / Full` viewport switching, `Open ↗` full-tab view, and a 1-click `Preview | Sanitized` toggle for any HTML document.
+- **Bundled media & PDF export**: `gist put` uploads relative images, audio, and video referenced by a Markdown/HTML page or folder, with lightbox zoom in the browser. Any document can be exported to PDF (`/pdf`) with a native heading outline and embedded local images.
+- **Built for reading**: Auto / light / dark themes, narrow / medium / wide reading columns, local timestamps, and bundled `Be Vietnam Pro` typography with accented/Vietnamese slug folding (`Tiếng Việt.md` → `tieng-viet.md`, keeping the original title).
+- **Zero-config agent onboarding**: `gist agents` writes skill files for `.agents`, Claude, Codex, and Grok without touching your `AGENTS.md` or `CLAUDE.md`. Servers also publish machine-readable contracts at `GET /agent` and `GET /agent.md`.
+- **Simple & locked down**: Plain files on disk, constant-time token comparison, derived `HttpOnly` session cookies with login rate-limiting, `ammonia` HTML sanitization, and a strict CSP (`script-src 'self'`, zero external script CDNs).
+
+## Install
+
+### Prebuilt binaries
+
+Download a release archive for macOS (Apple Silicon / Intel) or Linux (`x86_64` / `aarch64`) from [GitHub Releases](https://github.com/neitomic/gist/releases), verify against `SHA256SUMS.txt`, and place `gist` on your `PATH`.
+
+### From source (Rust 1.88+)
 
 ```bash
-export GIST_TOKEN=$(openssl rand -hex 24)
-cargo run --release -- serve
+cargo install --git https://github.com/neitomic/gist
 ```
 
-Open http://127.0.0.1:8787 and sign in with the token. The browser can save it as a site password. After that it stays signed in for up to 400 days via a cookie.
-
-If `GIST_TOKEN` is unset, a token is generated and written to `data/.token` (mode `0600`).
-
-`gist serve` rewrites `~/.config/gist/config`, which is also this machine's client
-credentials. If that file already points at another server with a different token,
-serving stops and asks first, so a throwaway server cannot silently break `gist put`
-against your real inbox. `--yes` (or `GIST_ASSUME_YES=1`) skips the question; with no
-terminal to ask, it refuses rather than overwriting. Normally there is nothing to ask:
-`serve` adopts the token already in the file.
-
-## Agents
-
-The server writes `~/.config/gist/config` (mode `0600`) on startup. Local agents should never log in through the browser.
-
-```bash
-# after the server has been started once
-gist put standup.md                    # project = git repo name, or inbox
-gist put standup.md --project gist
-gist put report.html --title "Q3"
-gist list
-gist env          # print export GIST_URL / GIST_TOKEN for a remote agent
-```
-
-Teach a coding agent to use the inbox (installs both the `gist` skill and [`cathrynlavery/diagram-design`](https://github.com/cathrynlavery/diagram-design) via sparse git checkout):
-
-```bash
-gist agents                 # agents + claude + codex + grok, for this machine
-gist agents claude          # just one
-gist agents --only-gist     # skip diagram-design (e.g. offline)
-gist agents --project       # write into this repository instead
-```
-
-The shared `.agents` skill folder plus Claude, Codex and Grok all read skills from the same layout, so each gets `skills/gist/SKILL.md` and `skills/diagram-design/` (stored once under `.agents` and symlinked to the other targets on Unix):
-
-```
-~/.agents/skills/gist/SKILL.md          ~/.agents/skills/diagram-design/
-~/.claude/skills/gist/SKILL.md          ~/.claude/skills/diagram-design -> ...
-~/.codex/skills/gist/SKILL.md           ~/.codex/skills/diagram-design -> ...
-~/.grok/skills/gist/SKILL.md            ~/.grok/skills/diagram-design -> ...
-```
-
-`--project` writes the same paths at the top of the current repository, wherever
-in the tree you run it. gist only ever owns `skills/gist/` and `skills/diagram-design/`; it does not touch
-`AGENTS.md`, `CLAUDE.md`, or anything else you wrote. Re-running overwrites just those
-skill folders. If `git` or the network is unavailable, `diagram-design` is skipped with a warning and `gist` is still installed.
-
-Credential order: `GIST_URL` + `GIST_TOKEN` in the environment, then `~/.config/gist/config`. If the file has `local_url`, this machine's `gist put` / `gist list` use that; `gist env` prints `url` for a remote agent.
-
-Public contract (no token in the response):
-
-- `GET /agent` — JSON
-- `GET /agent.md` — this protocol
-
-If the `gist` binary is not on `PATH`, agents `PUT $GIST_URL/d/{slug}` with `Authorization: Bearer $GIST_TOKEN`. Full contract: [AGENT.md](AGENT.md).
-
-Install the binary somewhere on `PATH`:
+Or from a local checkout:
 
 ```bash
 cargo install --path .
 ```
 
-### macOS service
+### Docker
 
-Keep a local inbox running in the background (launchd user agent, login + keep-alive):
+Multi-arch images (`linux/amd64`, `linux/arm64`) are published to GHCR on pushes to `main` and version tags:
+
+```bash
+docker run --rm -p 127.0.0.1:8787:8787 \
+  -e GIST_TOKEN="$(openssl rand -hex 24)" \
+  -v gist-data:/data \
+  ghcr.io/neitomic/gist:latest
+```
+
+## Quick Start
+
+### Run locally
+
+```bash
+export GIST_TOKEN=$(openssl rand -hex 24)
+gist serve
+```
+
+Open `http://127.0.0.1:8787` and sign in with the token. Your browser can save it as a site password, and the session stays signed in for up to 400 days via an `HttpOnly` cookie.
+
+If `GIST_TOKEN` is unset, `gist serve` adopts the token from `~/.config/gist/config` if present, or generates one into `data/.token` (mode `0600`).
+
+> **Credential-clash guard**: `gist serve` writes `~/.config/gist/config`, which is also this machine's client config. If that file already points at another server with a different token, `serve` stops and asks before replacing it so a throwaway local server cannot silently break `gist put` against your real inbox. Pass `--yes` (or `GIST_ASSUME_YES=1`) to skip the prompt, or set `GIST_CONFIG` to a separate path.
+
+### macOS background service
+
+Keep a local inbox running at login via `launchd`:
 
 ```bash
 cargo install --path .
 gist install
 ```
 
-That copies the binary into `~/Library/Application Support/gist/bin/gist`, loads `xyz.neitomic.gist`, writes `local_url=http://127.0.0.1:8787` into `~/.config/gist/config`, and runs `gist agents` to install the `gist` + `diagram-design` skills (pass `--no-agents` or `--only-gist` to customize). `gist put` and `gist list` on this machine use that loopback URL. A remote `url=` already in the file is left alone; `gist env` still prints it for agents on other machines.
+This copies the binary to `~/Library/Application Support/gist/bin/gist`, loads the `xyz.neitomic.gist` user agent, records `local_url=http://127.0.0.1:8787` in `~/.config/gist/config` (preserving any existing remote `url=`), and runs `gist agents` to install skills (pass `--no-agents` or `--only-gist` to customize).
+
+- Data: `~/Library/Application Support/gist`
+- Logs: `~/Library/Logs/gist.log` and `~/Library/Logs/gist.err.log`
+- Stop and remove (keeps documents): `gist uninstall`
+
+### Teach your coding agents
+
+Install the `gist` skill (and optionally [`cathrynlavery/diagram-design`](https://github.com/cathrynlavery/diagram-design) via sparse git checkout) into the standard agent skill directories:
 
 ```bash
-gist uninstall    # stop launchd, keep documents
+gist agents                 # .agents + claude + codex + grok (home directory)
+gist agents claude          # just one target
+gist agents --only-gist     # skip diagram-design (e.g. offline)
+gist agents --project       # write into the current git repository instead
 ```
 
-Data: `~/Library/Application Support/gist`. Logs: `~/Library/Logs/gist.log`. Bind: `127.0.0.1:8787` (`GIST_BIND` / `GIST_DATA` / `GIST_TOKEN` work as usual).
+Layout written (with `diagram-design` stored once under `.agents` and symlinked to the other targets on Unix):
 
-## Agent API
+```text
+~/.agents/skills/gist/SKILL.md          ~/.agents/skills/diagram-design/
+~/.claude/skills/gist/SKILL.md          ~/.claude/skills/diagram-design -> ...
+~/.codex/skills/gist/SKILL.md           ~/.codex/skills/diagram-design -> ...
+~/.grok/skills/gist/SKILL.md            ~/.grok/skills/diagram-design -> ...
+```
 
-Same token for write and read. Send it as `Authorization: Bearer …` (or `X-Gist-Token`).
+`gist` only owns `skills/gist/` and `skills/diagram-design/`; it never modifies `AGENTS.md`, `CLAUDE.md`, or other instruction files. If `git` or the network is unavailable, `diagram-design` is skipped with a warning and `gist` is still installed.
+
+## Agent & Review Workflow
+
+On startup, `gist serve` writes `~/.config/gist/config` (mode `0600`). Credential lookup order is `GIST_URL` + `GIST_TOKEN` in the environment, then `~/.config/gist/config`. When `local_url` is set, local `gist put` / `gist list` / `gist comments` use loopback while `gist env` prints the remote `url` for agents on other machines.
+
+### Upload documents and media
 
 ```bash
-# Markdown (rendered in the inbox)
-curl -fsS -X PUT "$GIST_URL/d/standup.md" \
+gist put standup.md                               # project = $GIST_PROJECT, git repo name, or inbox
+gist put rfc.md --project payments --title "Webhook Retries"
+gist put mockup.html --raw --project ui           # original HTML UI mockup in sandboxed preview
+gist put ./report-dir                             # uploads index.md or index.html + relative media
+gist list                                         # JSON list of all documents
+gist env                                          # print export GIST_URL / GIST_TOKEN
+```
+
+`gist put page.md` automatically discovers and uploads relative images, audio, and video referenced in Markdown or HTML (`![](images/hero.png)`, `<img src="shot.png">`, `<video src="clip.mp4">`). Re-putting the document replaces its media set (`X-Gist-Media: replace`). Relative media links rewrite to `/d/{project}/{slug}/media/...`; links to other documents (`design.md`) are left untouched.
+
+### Review comments
+
+Highlight text or click an image/diagram in the browser to start a thread. Agents inspect and resolve threads directly:
+
+```bash
+gist comments                                     # all open threads across the inbox
+gist comments --all                               # include resolved threads
+gist comments payments/webhook-retries.md         # threads on one document
+
+# Reply and resolve after updating the document
+gist comments payments/webhook-retries.md \
+  --reply "$ID" --body "Capped total retry window at 6h." --by "claude"
+gist comments payments/webhook-retries.md --resolve "$ID"
+
+# Attach a new comment from an agent
+gist comments payments/webhook-retries.md \
+  --quote "exact rendered words" \
+  --body "Should we enable replay in staging first?" --by "claude"
+```
+
+When a document is replaced via `PUT`, the response includes each existing thread's re-anchored status (`matched`, `changed`, `moved`, or `lost`).
+
+For agents without the `gist` CLI, the full HTTP contract is documented in [`AGENT.md`](AGENT.md) and served without auth at `GET /agent` (JSON) and `GET /agent.md` (Markdown).
+
+## CLI Reference
+
+| Command | Description |
+| --- | --- |
+| `gist serve [--yes]` | Start the inbox HTTP server |
+| `gist put <FILE\|DIR> [-p PROJECT] [-s SLUG] [-t TITLE] [--raw]` | Upload a document or page directory with its relative media (`--raw` opens HTML as a sandboxed live preview) |
+| `gist list` | List all documents as JSON |
+| `gist comments [PROJECT/SLUG] [OPTIONS]` | List, create (`--quote --body`), reply (`--reply --body`), `--resolve`, or `--reopen` threads |
+| `gist env` | Print shell `export` lines for `GIST_URL` and `GIST_TOKEN` |
+| `gist agents [TARGETS...] [--project] [--only-gist]` | Install `gist` + `diagram-design` agent skills |
+| `gist install [--no-agents] [--only-gist]` | Install and start the macOS `launchd` user agent |
+| `gist uninstall` | Stop and remove the macOS `launchd` user agent (keeps data) |
+| `gist --version` | Print version information |
+
+## HTTP API
+
+The same token grants read and write access via `Authorization: Bearer $GIST_TOKEN` (or `X-Gist-Token`).
+
+```bash
+# Markdown (same project+slug overwrites)
+curl -fsS -X PUT "$GIST_URL/d/payments/rfc.md" \
   -H "Authorization: Bearer $GIST_TOKEN" \
   -H "Content-Type: text/markdown" \
-  --data-binary @standup.md
+  -H "X-Title: Webhook Retry Architecture" \
+  --data-binary @rfc.md
 
-# HTML (sanitized before display)
-curl -fsS -X PUT "$GIST_URL/d/report.html" \
-  -H "Authorization: Bearer $GIST_TOKEN" \
-  -H "Content-Type: text/html" \
-  --data-binary @report.html
-
-# Image used by that page (`<img src="shot.png">` or `![](shot.png)`)
-curl -fsS -X PUT "$GIST_URL/d/inbox/report.html/media/shot.png" \
+# Attach media referenced as images/flow.png inside that page
+curl -fsS -X PUT "$GIST_URL/d/payments/rfc.md/media/images/flow.png" \
   -H "Authorization: Bearer $GIST_TOKEN" \
   -H "Content-Type: image/png" \
-  --data-binary @shot.png
+  --data-binary @images/flow.png
 
-# Plain text / JSON / anything else
-curl -fsS -X PUT "$GIST_URL/d/trace.json" \
-  -H "Authorization: Bearer $GIST_TOKEN" \
-  -H "Content-Type: application/json" \
-  --data-binary @trace.json
-
-# Optional title; omit the slug and one is generated
+# Generate a slug automatically
 curl -fsS -X POST "$GIST_URL/api/docs" \
   -H "Authorization: Bearer $GIST_TOKEN" \
   -H "Content-Type: text/markdown" \
@@ -127,102 +200,129 @@ curl -fsS -X POST "$GIST_URL/api/docs" \
   --data-binary @review.md
 ```
 
-`PUT` to the same slug overwrites. Response:
+Response:
 
 ```json
 {
-  "slug": "standup.md",
-  "title": "Standup",
-  "url": "http://127.0.0.1:8787/d/standup.md",
-  "raw_url": "http://127.0.0.1:8787/d/standup.md/raw"
+  "project": "payments",
+  "slug": "rfc.md",
+  "title": "Webhook Retry Architecture",
+  "url": "http://127.0.0.1:8787/d/payments/rfc.md",
+  "raw_url": "http://127.0.0.1:8787/d/payments/rfc.md/raw",
+  "comments": []
 }
 ```
 
-| Method | Path | What |
+| Method | Path | Description |
 | --- | --- | --- |
-| `PUT` | `/d/{slug}` | Create or replace a document |
-| `GET` | `/d/{slug}` | Rendered view (browser) |
-| `GET` | `/d/{slug}/raw` | Original bytes |
-| `GET` | `/d/{slug}/pdf` | PDF of the document (headings become the outline) |
+| `PUT` | `/d/{project}/{slug}` (or `/d/{slug}`) | Create or replace a document |
+| `GET` | `/d/{project}/{slug}` (or `/d/{slug}`) | Rendered browser view (`?view=preview` or `?view=sanitized` for HTML) |
+| `GET` | `/d/{project}/{slug}/preview` | Original HTML rendered in a sandboxed opaque origin (for UI mockups) |
+| `GET` | `/d/{project}/{slug}/raw` | Original bytes |
+| `GET` | `/d/{project}/{slug}/pdf` | PDF export with heading outline and embedded local images |
+| `GET` | `/d/{project}/{slug}/media` | List attached media files |
 | `PUT` | `/d/{project}/{slug}/media/{path}` | Attach an image, audio, or video file |
-| `GET` | `/d/{project}/{slug}/media/{path}` | Fetch that file |
-| `GET` | `/d/{project}/{slug}/comments` | Threads on passages in that document |
-| `POST` | `/d/{project}/{slug}/comments` | Add a thread (`quote`, `body`, optional `prefix`, `suffix`, `block`) |
-| `POST` | `/d/{project}/{slug}/comments/{id}` | Reply (`body`) |
+| `GET` | `/d/{project}/{slug}/media/{path}` | Fetch an attached media file |
+| `DELETE` | `/d/{project}/{slug}/media/{path}` | Delete one attached media file |
+| `GET` | `/d/{project}/{slug}/comments` | List comment threads on a document |
+| `POST` | `/d/{project}/{slug}/comments` | Create a comment thread (`quote`, `body`, optional `prefix`, `suffix`, `block`) |
+| `POST` | `/d/{project}/{slug}/comments/{id}` | Reply to a thread (`body`) |
 | `POST` | `/d/{project}/{slug}/comments/{id}/resolve` | Resolve a thread |
-| `GET` | `/api/comments` | Open threads across the inbox |
-| `DELETE` | `/api/docs/{slug}` | Remove |
-| `GET` | `/api/docs` | JSON list |
-| `GET` | `/health` | Liveness, no auth |
+| `POST` | `/d/{project}/{slug}/comments/{id}/reopen` | Reopen a resolved thread |
+| `DELETE` | `/d/{project}/{slug}/comments/{id}` | Delete a thread |
+| `GET` | `/api/comments` | Open threads across the inbox (`?status=all` for resolved) |
+| `GET` | `/api/docs` | JSON list of documents |
+| `POST` | `/api/docs` | Create a document with an auto-generated slug |
+| `DELETE` | `/api/docs/{project}/{slug}` | Delete a document and its media/comments |
+| `GET` | `/agent` / `/agent.md` | Public machine-readable agent contract (no auth) |
+| `GET` | `/health` | Liveness check (no auth) |
 
-`gist put notes.md` uploads a markdown or HTML page and any images, audio, or video it references with a relative path, such as `![](images/hero.png)`. `gist put ./directory` does the same for a folder that contains `index.html` or `index.md`. Putting the page again with the CLI replaces that media set. `X-Gist-Media: replace` does the same on a raw PUT.
+Projects and slugs follow `[A-Za-z0-9][A-Za-z0-9._-]{0,127}` (no `/` or `..`). Accented filenames are folded automatically while preserving the original display title.
 
-Relative media URLs in the rendered page point at `/d/{project}/{slug}/media/...`. A link to another document (`design.md`) is left alone. Uploaded HTML is still sanitized: scripts and stylesheets from the document do not run. SVG is served as an image. PDF export embeds those local images and does not read paths outside the document's media directory.
+## Storage Layout
 
-Slugs are `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`. No paths, no `..`. A Vietnamese (or other accented) name is folded into that charset instead of rejected: `Tiếng Việt.md` is stored as `tieng-viet.md`, and the original title is kept.
+Everything under `GIST_DATA` is plain files written atomically — back it up with `rsync`, `tar`, or `restic`:
 
-Markdown is converted to HTML with GitHub-flavored extras (tables, task lists, footnotes, alerts), a table of contents, and server-side syntax highlighting (theme picker on the doc page). The header has an appearance control (auto / light / dark) and a reading-font control (English / Tiếng Việt), both stored in the browser. Fenced `mermaid` blocks render in the browser. Uploaded HTML is passed through [ammonia](https://docs.rs/ammonia) so scripts and event handlers from the document do not run. Raw HTML/JS is served as `text/plain`. Images, audio, and video attached to a page are served with their own type.
+```text
+data/
+  .token                  # auto-generated secret (mode 0600) when GIST_TOKEN is unset
+  {project}/
+    {slug}/
+      content             # original uploaded bytes
+      meta.json           # title, content_type, byte size, timestamps
+      blocks.json         # stable passage IDs for comment anchoring
+      comments.json       # review threads on passages, images, and diagrams
+      media/              # attached images, audio, and video
+```
 
-## Environment
+## Configuration
+
+### Server variables
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `GIST_TOKEN` | generated into `data/.token` | Shared secret, min 16 chars |
-| `GIST_BIND` | `127.0.0.1:8787` | Listen address |
-| `GIST_DATA` | `./data` | Document directory |
-| `GIST_MAX_BYTES` | `8388608` (8 MiB) | Upload cap |
-| `GIST_PUBLIC_URL` | inferred from `Host` | Public origin, e.g. `https://gist.example.com` |
+| `GIST_TOKEN` | from config or `data/.token` | Shared secret (minimum 16 characters) |
+| `GIST_BIND` | `127.0.0.1:8787` | Listen address (`host:port`) |
+| `GIST_DATA` | `./data` | Document storage directory |
+| `GIST_MAX_BYTES` | `8388608` (8 MiB) | Maximum upload body size |
+| `GIST_PUBLIC_URL` | inferred from `Host` | Public origin behind a proxy, e.g. `https://gist.example.com` |
+| `GIST_ASSUME_YES` | unset | Skip interactive prompt when overwriting `~/.config/gist/config` |
+| `RUST_LOG` | `gist=info,tower_http=info` | Tracing log filter |
 
-## Run on a server
+### Client variables
 
-Bind on localhost and terminate TLS in Caddy or nginx. Do not expose the process on the public internet without HTTPS.
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `GIST_URL` | `url` in config file | Target server URL (also printed by `gist env`) |
+| `GIST_LOCAL_URL` | `local_url` in config file | Loopback override for local `gist put` / `list` / `comments` |
+| `GIST_TOKEN` | `token` in config file | Bearer token |
+| `GIST_PROJECT` | git root name, or `inbox` | Default `--project` for `gist put` |
+| `GIST_CONFIG` | `$XDG_CONFIG_HOME/gist/config` or `~/.config/gist/config` | Path to credentials file |
+
+## Self-Hosting
+
+Bind `gist` on localhost (`127.0.0.1:8787`) and terminate TLS in front of it. Do not expose the process directly to the public internet without HTTPS.
+
+Ready-to-use examples live in [`deploy/`](deploy/):
+
+- **Caddy**: [`deploy/Caddyfile`](deploy/Caddyfile)
+- **nginx**: [`deploy/nginx-gist.conf`](deploy/nginx-gist.conf)
+- **Linux systemd**: [`deploy/gist.service`](deploy/gist.service)
+
+### Docker Compose
 
 ```bash
-export GIST_TOKEN=…          # long random value
-export GIST_BIND=127.0.0.1:8787
-export GIST_DATA=/var/lib/gist
-export GIST_PUBLIC_URL=https://gist.example.com
+cp .env.example .env
+# edit .env and set a strong GIST_TOKEN (and optional GIST_PUBLIC_URL)
+docker compose up -d
 ```
 
-Caddy:
+The compose file publishes only to `127.0.0.1:8787` so you can front it with Caddy or nginx.
 
-```caddyfile
-gist.example.com {
-    reverse_proxy 127.0.0.1:8787
-}
-```
-
-Docker (this machine):
-
-```bash
-docker build -t gist .
-docker run --rm -p 127.0.0.1:8787:8787 \
-  -e GIST_TOKEN="$GIST_TOKEN" \
-  -e GIST_BIND=0.0.0.0:8787 \
-  -v gist-data:/data \
-  gist
-```
-
-linux/amd64 and linux/arm64 (buildx). A multi-arch image has to be pushed to a registry; `--load` only works for one platform:
+### Building multi-arch Docker images locally
 
 ```bash
 docker buildx create --use --name gist
 docker buildx build --platform linux/amd64,linux/arm64 \
   -t ghcr.io/neitomic/gist:latest --push .
-# or without pushing: docker buildx bake
+# or build locally with bake:
+docker buildx bake
 ```
 
-Pushes to `main` publish `ghcr.io/neitomic/gist` for both architectures.
+## Security Model
 
-Inside the container the process listens on all interfaces; keep the published port on `127.0.0.1` or behind a proxy.
+- Every route except `/health`, `/agent`, `/agent.md`, `/login`, and public static assets requires the token (Bearer header, `X-Gist-Token`, Basic auth, or token-derived `HttpOnly` cookie).
+- Tokens are compared in constant time; `/login` enforces per-client and global rate limits; logout is `POST`-only.
+- Slugs, project names, and relative media paths are strictly validated and canonicalized to stay inside `GIST_DATA`.
+- Uploaded HTML and inline `<svg>` are sanitized server-side (`ammonia` + SVG ref/attribute filtering) in the document view; scripts, event handlers, `<foreignObject>`, and external SVG references are stripped.
+- Original HTML mockup previews (`/preview`, enabled by default for `--raw` / `X-Gist-Html: raw` uploads or via `?view=preview`) are isolated in an opaque origin via `Content-Security-Policy: sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'` (without `allow-same-origin` or `allow-top-navigation`), so preview scripts cannot access `gist` cookies, `localStorage`, parent DOM, or authenticated APIs.
+- Raw HTML/JS downloads as `text/plain`; standalone SVG and SVG media are served under a sandboxed CSP (`sandbox; default-src 'none'`).
+- Pages enforce `script-src 'self' 'wasm-unsafe-eval'` with self-hosted Mermaid and zero external script CDNs.
 
-## Security model
+`gist` is a personal single-user inbox, not a multi-tenant service. Treat `GIST_TOKEN` like a password. See [`SECURITY.md`](SECURITY.md) for reporting vulnerabilities.
 
-- Every read and write except `/health` needs the token (header, `X-Gist-Token`, or HttpOnly cookie after login).
-- Tokens are compared in constant time.
-- Body size is capped.
-- Slugs cannot escape the data directory.
-- HTML is sanitized. User documents cannot run script.
-- Every page loads `/static/theme.js` for the appearance picker. The document viewer also loads `/static/doc.js` (code-theme picker, copy buttons, TOC highlighting, zoom/comments, and the built-in `diagram-design` motion controller) and self-hosted `/static/mermaid.min.js` when Mermaid blocks are present. CSP enforces `script-src 'self'` with no external script CDNs.
+## Contributing & License
 
-This is a personal inbox, not a multi-user product. Treat the token like a password.
+- Contributions welcome — see [`CONTRIBUTING.md`](CONTRIBUTING.md) for local dev setup and codebase layout.
+- Release history: [`CHANGELOG.md`](CHANGELOG.md).
+- Licensed under the [MIT License](LICENSE). Bundled and vendored third-party attributions are listed in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

@@ -5,7 +5,21 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - Cargo.toml
+      - Cargo.lock
+      - AGENT.md
+      - src/**
+      - static/**
+      - vendor/**
+      - .github/workflows/docker.yml
   workflow_dispatch:
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

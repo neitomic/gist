@@ -1,0 +1,45 @@
+# Example systemd unit for running gist on a Linux server.
+#
+# Quick setup:
+#   sudo useradd --system --home-dir /var/lib/gist --shell /usr/sbin/nologin gist
+#   sudo install -d -o gist -g gist -m 0750 /var/lib/gist
+#   sudo install -d -m 0750 /etc/gist
+#   printf 'GIST_TOKEN=%s\nGIST_PUBLIC_URL=https://gist.example.com\n' "$(openssl rand -hex 24)" \
+#     | sudo tee /etc/gist/gist.env >/dev/null
+#   sudo chown root:gist /etc/gist/gist.env && sudo chmod 0640 /etc/gist/gist.env
+#   sudo cp deploy/gist.service /etc/systemd/system/gist.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now gist
+
+[Unit]
+Description=gist token-gated document inbox
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=gist
+Group=gist
+WorkingDirectory=/var/lib/gist
+Environment=GIST_BIND=127.0.0.1:8787
+Environment=GIST_DATA=/var/lib/gist
+Environment=GIST_CONFIG=/var/lib/gist/config
+EnvironmentFile=/etc/gist/gist.env
+ExecStart=/usr/local/bin/gist serve --yes
+Restart=on-failure
+RestartSec=3
+
+# Hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/gist
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

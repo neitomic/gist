@@ -1,0 +1,34 @@
+name: Bug report
+description: Report a bug or unexpected behavior in gist
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the unexpected behavior and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Minimal command, document snippet, or HTTP request to reproduce.
+      placeholder: |
+        1. Run `gist serve`
+        2. Run `gist put ...`
+        3. Open `/d/...`
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, browser (if UI-related), and `gist --version` or commit SHA.
+      placeholder: |
+        - gist version:
+        - OS:
+        - Deployment (local / launchd / systemd / Docker):
+        - Browser:

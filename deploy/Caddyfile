@@ -1,0 +1,6 @@
+# Example Caddyfile for running gist behind automatic HTTPS.
+# Replace gist.example.com with your domain.
+
+gist.example.com {
+    reverse_proxy 127.0.0.1:8787
+}
