@@ -1,6 +1,6 @@
 use crate::config::{self, Config};
 use crate::store::{content_type_from_filename, Store};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::PathBuf;
 
 #[derive(clap::Parser, Debug)]
@@ -205,6 +205,13 @@ fn require_config() -> Result<Config, String> {
     Ok(cfg)
 }
 
+fn http_client() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into()
+}
+
 fn put(
     file: PathBuf,
     project: Option<String>,
@@ -224,19 +231,21 @@ fn put(
     if raw && crate::render::view_kind(&ct, &slug) != crate::render::Kind::Html {
         return Err("--raw is only supported for HTML files".to_string());
     }
-    let mut req = ureq::put(&format!("{}/d/{project}/{slug}", cfg.cli_url()))
-        .set("Authorization", &format!("Bearer {}", cfg.token))
-        .set("Content-Type", &ct);
+    let client = http_client();
+    let mut req = client
+        .put(&format!("{}/d/{project}/{slug}", cfg.cli_url()))
+        .header("Authorization", &format!("Bearer {}", cfg.token))
+        .header("Content-Type", &ct);
     if let Some(title) = title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        req = req.set("X-Title", &encode_header_value(title));
+        req = req.header("X-Title", &encode_header_value(title));
     }
     if raw {
-        req = req.set("X-Gist-Html", "raw");
+        req = req.header("X-Gist-Html", "raw");
     }
     // A page upload replaces the previous media set, then sends the files
     // the page references now.
     if source.sync_media {
-        req = req.set("X-Gist-Media", "replace");
+        req = req.header("X-Gist-Media", "replace");
     }
     let body = send_put(req, &source.body)?;
     for (rel, path) in &source.assets {
@@ -246,17 +255,21 @@ fn put(
             cfg.cli_url(),
             crate::media::encode_rel(rel)
         );
-        let req = ureq::put(&url)
-            .set("Authorization", &format!("Bearer {}", cfg.token))
-            .set("Content-Type", &content_type_from_filename(rel));
+        let req = client
+            .put(&url)
+            .header("Authorization", &format!("Bearer {}", cfg.token))
+            .header("Content-Type", &content_type_from_filename(rel));
         send_put(req, &bytes).map_err(|e| format!("{rel}: {e}"))?;
     }
     println!("{body}");
     Ok(())
 }
 
-fn send_put(req: ureq::Request, bytes: &[u8]) -> Result<String, String> {
-    read_response(req.send_bytes(bytes), "upload failed")
+fn send_put(
+    req: ureq::RequestBuilder<ureq::typestate::WithBody>,
+    bytes: &[u8],
+) -> Result<String, String> {
+    read_response(req.send(bytes), "upload failed")
 }
 
 struct CommentsArgs {
@@ -274,6 +287,7 @@ struct CommentsArgs {
 
 fn comments(args: CommentsArgs) -> Result<(), String> {
     let cfg = require_config()?;
+    let client = http_client();
     let base = cfg.cli_url().trim_end_matches('/').to_string();
     let auth = format!("Bearer {}", cfg.token);
     let writing = args.quote.is_some()
@@ -289,7 +303,7 @@ fn comments(args: CommentsArgs) -> Result<(), String> {
         } else {
             format!("{base}/api/comments")
         };
-        return print_call(ureq::get(&url).set("Authorization", &auth).call());
+        return print_call(client.get(&url).header("Authorization", &auth).call());
     }
     let target = args
         .target
@@ -304,21 +318,22 @@ fn comments(args: CommentsArgs) -> Result<(), String> {
         .filter(|s| !s.is_empty())
         .map(encode_header_value);
     let post = |url: &str| {
-        let mut req = ureq::post(url)
-            .set("Authorization", &auth)
-            .set("Content-Type", "application/json");
+        let mut req = client
+            .post(url)
+            .header("Authorization", &auth)
+            .header("Content-Type", "application/json");
         if let Some(by) = author.as_deref() {
-            req = req.set("X-Gist-Author", by);
+            req = req.header("X-Gist-Author", by);
         }
         req
     };
     if let Some(id) = args.resolve.as_deref() {
         let id = validate_comment_id(id)?;
-        return print_call(post(&format!("{root}/{id}/resolve")).send_string("{}"));
+        return print_call(post(&format!("{root}/{id}/resolve")).send("{}"));
     }
     if let Some(id) = args.reopen.as_deref() {
         let id = validate_comment_id(id)?;
-        return print_call(post(&format!("{root}/{id}/reopen")).send_string("{}"));
+        return print_call(post(&format!("{root}/{id}/reopen")).send("{}"));
     }
     if let Some(id) = args.reply.as_deref() {
         let id = validate_comment_id(id)?;
@@ -329,7 +344,7 @@ fn comments(args: CommentsArgs) -> Result<(), String> {
             .filter(|s| !s.is_empty())
             .ok_or_else(|| "pass --body with --reply".to_string())?;
         let payload = serde_json::json!({ "body": body });
-        return print_call(post(&format!("{root}/{id}")).send_string(&payload.to_string()));
+        return print_call(post(&format!("{root}/{id}")).send(payload.to_string()));
     }
     let quote = args
         .quote
@@ -349,7 +364,7 @@ fn comments(args: CommentsArgs) -> Result<(), String> {
         "suffix": args.suffix.unwrap_or_default(),
         "body": body,
     });
-    print_call(post(&root).send_string(&payload.to_string()))
+    print_call(post(&root).send(payload.to_string()))
 }
 
 fn split_target(target: &str) -> Result<(String, String), String> {
@@ -376,30 +391,22 @@ fn validate_comment_id(id: &str) -> Result<String, String> {
 }
 
 fn read_response(
-    result: Result<ureq::Response, ureq::Error>,
+    result: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
     label: &str,
 ) -> Result<String, String> {
-    let resp = match result {
-        Ok(resp) => resp,
-        Err(ureq::Error::Status(code, resp)) => {
-            let mut body = String::new();
-            let _ = resp.into_reader().read_to_string(&mut body);
-            return Err(format!("server {code}: {}", body.trim()));
-        }
-        Err(e) => return Err(format!("{label}: {e}")),
-    };
-    let status = resp.status();
-    let mut body = String::new();
-    resp.into_reader()
-        .read_to_string(&mut body)
+    let mut resp = result.map_err(|e| format!("{label}: {e}"))?;
+    let status = resp.status().as_u16();
+    let body = resp
+        .body_mut()
+        .read_to_string()
         .map_err(|e| e.to_string())?;
     if !(200..300).contains(&status) {
-        return Err(format!("server {status}: {body}"));
+        return Err(format!("server {status}: {}", body.trim()));
     }
     Ok(body)
 }
 
-fn print_call(result: Result<ureq::Response, ureq::Error>) -> Result<(), String> {
+fn print_call(result: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<(), String> {
     let body = read_response(result, "request failed")?;
     if !body.is_empty() {
         println!("{body}");
@@ -410,8 +417,9 @@ fn print_call(result: Result<ureq::Response, ureq::Error>) -> Result<(), String>
 fn list() -> Result<(), String> {
     let cfg = require_config()?;
     let body = read_response(
-        ureq::get(&format!("{}/api/docs", cfg.cli_url()))
-            .set("Authorization", &format!("Bearer {}", cfg.token))
+        http_client()
+            .get(&format!("{}/api/docs", cfg.cli_url()))
+            .header("Authorization", &format!("Bearer {}", cfg.token))
             .call(),
         "list failed",
     )?;

@@ -33,7 +33,7 @@ tower = "0.5"
 tower-http = { version = "0.7", features = ["limit", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-ureq = "2"
+ureq = "3"
 markdown2pdf = { path = "vendor/markdown2pdf", default-features = false }
 
 [dev-dependencies]
