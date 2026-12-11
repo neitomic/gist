@@ -261,9 +261,14 @@ mod macos {
 
     fn wait_healthy(base: &str) -> Result<(), String> {
         let url = format!("{base}/health");
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_millis(400)))
+            .http_status_as_error(false)
+            .build()
+            .into();
         for _ in 0..40 {
-            if let Ok(resp) = ureq::get(&url).timeout(Duration::from_millis(400)).call() {
-                if resp.status() == 200 {
+            if let Ok(resp) = agent.get(&url).call() {
+                if resp.status().as_u16() == 200 {
                     return Ok(());
                 }
             }
