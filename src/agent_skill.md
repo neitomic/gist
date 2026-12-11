@@ -18,6 +18,7 @@ Prefer the CLI:
 
 ```bash
 gist put FILE.md --project repo-name --slug topic.md --title "Short title"
+gist put mockup.html --raw --project repo-name --title "Pricing UI Mockup"
 ```
 
 `--project` defaults to `$GIST_PROJECT`, then the git repo folder name, then `inbox`.
@@ -39,7 +40,7 @@ curl -fsS -X PUT "$GIST_URL/d/repo-name/topic.md" \
 ## Authoring (Markdown, HTML, Mermaid, inline SVG)
 
 - **Prefer Markdown** for anything the human will read. Supports GFM tables, task lists, footnotes, GitHub alerts (`> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]`, `> [!CAUTION]`), syntax-highlighted code fences, auto TOC, and fenced ```` ```mermaid ```` diagrams.
-- **HTML** is sanitized with ammonia: `<script>`, `<style>`, and event handlers are stripped (inline styles are stripped except `text-align` on `<th>`/`<td>`). Rely on clean semantic HTML (headings, tables, lists, `<section>`, `<figure>`), not custom CSS/JS.
+- **HTML (sanitized vs. raw UI mockups)**: by default HTML is sanitized with ammonia (`<script>`, `<style>`, and event handlers are stripped; inline styles are stripped except `text-align` on `<th>`/`<td>`). When producing a **UI mockup or interactive HTML prototype** that should be viewed as-authored with its CSS and JS, pass `--raw` (`gist put mockup.html --raw`) or `-H "X-Gist-Html: raw"` on `PUT`. `gist` renders it in an opaque-origin sandboxed preview (`/d/$PROJECT/$SLUG/preview`, with Mobile/Tablet/Full viewport switching and `Preview | Sanitized` toggle). Keep CSS/JS inline in the HTML file; relative images/audio/video referenced by the page are uploaded and inlined automatically.
 - **Client-side Mermaid in HTML**: wrap the diagram in `<div class="mermaid-wrap"><pre class="mermaid">...</pre></div>` so it renders with zoom, pan, expand, and diagram commenting.
 - **Inline SVG & `diagram-design` HTML**: safe static inline `<svg viewBox="...">...</svg>` works directly inside both **Markdown** and **HTML** documents (no separate image file needed). Internal `<defs>`/`<marker>`/`<pattern>` IDs are automatically namespaced per SVG block so multiple diagrams in one document never collide, and each diagram gets the zoom, pan, expand, and comment toolbar automatically. `gist` also includes built-in CSS for `diagram-design` `-full` editorial cards (`.cards`/`.card`) and a built-in motion controller for `-animated` diagrams (`[data-motion-root]`, `[data-motion-item]`, `[data-motion-controls]`) with zero external scripts. Put a `<title>` inside `<svg>` for clear comment labels. Standalone `.svg` files (`gist put diagram.svg`) also preview directly. Arbitrary `<script>`, `<style>`, `<foreignObject>`, and external `url(...)`/`href` refs are still stripped.
 

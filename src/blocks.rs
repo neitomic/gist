@@ -42,10 +42,7 @@ pub fn passage_texts(kind: Kind, source: &str, rendered_html: &str) -> Vec<Strin
             .map(|p| normalize(&p))
             .filter(|t| !t.is_empty())
             .collect(),
-        Kind::Markdown | Kind::Html => spans(rendered_html)
-            .into_iter()
-            .map(|s| s.text)
-            .collect(),
+        Kind::Markdown | Kind::Html => spans(rendered_html).into_iter().map(|s| s.text).collect(),
         Kind::Image | Kind::Pdf | Kind::File => Vec::new(),
     }
 }
@@ -59,7 +56,11 @@ pub fn stamp(kind: Kind, source: &str, rendered_html: &str, ids: &[String]) -> S
     }
 }
 
-pub fn render_passages(kind: Kind, body: &[u8], media_prefix: Option<&str>) -> (Rendered, Vec<String>) {
+pub fn render_passages(
+    kind: Kind,
+    body: &[u8],
+    media_prefix: Option<&str>,
+) -> (Rendered, Vec<String>) {
     let source = String::from_utf8_lossy(body).into_owned();
     let rendered = match render::render_document(kind, body, media_prefix) {
         View::Html(html) => html,
@@ -73,8 +74,7 @@ pub fn render_passages(kind: Kind, body: &[u8], media_prefix: Option<&str>) -> (
 /// paragraph keep their own ids. A unique near-match keeps the id when a
 /// passage was edited. Anything else is a new passage.
 pub fn align(prev: &PassageFile, texts: &[String]) -> PassageFile {
-    if prev.blocks.len() == texts.len()
-        && prev.blocks.iter().zip(texts).all(|(b, t)| &b.text == t)
+    if prev.blocks.len() == texts.len() && prev.blocks.iter().zip(texts).all(|(b, t)| &b.text == t)
     {
         let mut next = prev.next;
         for block in &prev.blocks {
@@ -490,10 +490,7 @@ fn find_attr_span(open_tag: &str, wanted: &str) -> Option<(usize, usize, Option<
     while i < bytes.len() && bytes[i].is_ascii_whitespace() {
         i += 1;
     }
-    while i < bytes.len()
-        && !bytes[i].is_ascii_whitespace()
-        && bytes[i] != b'>'
-        && bytes[i] != b'/'
+    while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' && bytes[i] != b'/'
     {
         i += 1;
     }
@@ -618,8 +615,8 @@ fn spans(html: &str) -> Vec<Span> {
             let inner = &html[i..=inner_gt];
             let inner_name = tag_name(inner);
             let inner_close = inner.starts_with("</");
-            let inner_self = is_void(&inner_name)
-                || inner.trim_end_matches('>').trim_end().ends_with('/');
+            let inner_self =
+                is_void(&inner_name) || inner.trim_end_matches('>').trim_end().ends_with('/');
             if inner_close {
                 depth -= 1;
             } else if !inner_self && !inner_name.is_empty() {
@@ -861,11 +858,7 @@ fn main() {}
 ---
 ";
         let (rendered, texts) = render_passages(Kind::Markdown, src.as_bytes(), None);
-        assert!(
-            !texts.is_empty(),
-            "no passages in {}",
-            rendered.html
-        );
+        assert!(!texts.is_empty(), "no passages in {}", rendered.html);
         let file = align(&PassageFile::default(), &texts);
         let stamped = stamp(
             Kind::Markdown,

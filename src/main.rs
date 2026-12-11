@@ -23,6 +23,7 @@ use axum::{
     Form, Json, Router,
 };
 use axum_extra::extract::cookie::{Cookie, SameSite};
+use base64::Engine as _;
 use bytes::Bytes;
 use clap::Parser;
 use render::{render_document, view_kind, Kind, Rendered, View};
@@ -44,6 +45,8 @@ use tower_http::{limit::RequestBodyLimitLayer, trace::TraceLayer};
 use tracing::{info, warn};
 
 const DEFAULT_MAX_BYTES: usize = 8 * 1024 * 1024;
+const PREVIEW_MEDIA_MAX_BYTES: usize = 16 * 1024 * 1024;
+const PREVIEW_CSP: &str = "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'";
 const COOKIE_MAX_AGE: Duration = Duration::days(400);
 const LOGIN_WINDOW: std::time::Duration = std::time::Duration::from_secs(300);
 const LOGIN_MAX_PER_KEY: usize = 10;
@@ -88,7 +91,10 @@ impl LoginLimiter {
     fn record_failure(&mut self, key: &str, now: Instant) {
         self.prune(now);
         self.global.push_back(now);
-        self.per_key.entry(key.to_string()).or_default().push_back(now);
+        self.per_key
+            .entry(key.to_string())
+            .or_default()
+            .push_back(now);
     }
 
     fn clear_key(&mut self, key: &str) {
@@ -147,7 +153,10 @@ async fn serve(assume_yes: bool) {
         .unwrap_or(DEFAULT_MAX_BYTES);
 
     let token = load_or_create_token(&data);
-    let public_base = std::env::var("GIST_PUBLIC_URL").ok();
+    let public_base = std::env::var("GIST_PUBLIC_URL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let existing = config::load_file(&config::path()).unwrap_or_default();
     if let Some(target) = config::client_clash(&existing, &token) {
         if !confirm_client_overwrite(&target, assume_yes) {
@@ -209,10 +218,12 @@ fn router(app: App) -> Router {
         .route("/d", post(create_multipart))
         .route("/d/{slug}", get(view_doc).put(put_doc))
         .route("/d/{slug}/raw", get(raw_doc))
+        .route("/d/{slug}/preview", get(preview_doc))
         .route("/d/{slug}/pdf", get(pdf_doc))
         .route("/d/{slug}/delete", post(delete_doc))
         .route("/d/{project}/{slug}", get(view_doc_p).put(put_doc_p))
         .route("/d/{project}/{slug}/raw", get(raw_doc_p))
+        .route("/d/{project}/{slug}/preview", get(preview_doc_p))
         .route("/d/{project}/{slug}/pdf", get(pdf_doc_p))
         .route("/d/{project}/{slug}/delete", post(delete_doc_p))
         .route(
@@ -282,7 +293,28 @@ async fn security_headers(req: Request<Body>, next: Next) -> Response {
 }
 
 async fn shutdown() {
-    let _ = tokio::signal::ctrl_c().await;
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sig) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            sig.recv().await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
     info!("shutting down");
 }
 
@@ -450,11 +482,16 @@ async fn agent_card(State(app): State<App>, headers: HeaderMap) -> impl IntoResp
         "put": {
             "method": "PUT",
             "path": "/d/{project}/{slug}",
-            "headers": ["Content-Type", "X-Title", "X-Project", "X-Gist-Media"],
+            "headers": ["Content-Type", "X-Title", "X-Project", "X-Gist-Media", "X-Gist-Html"],
             "default_project": DEFAULT_PROJECT,
             "overwrite": true
         },
         "raw": { "method": "GET", "path": "/d/{project}/{slug}/raw" },
+        "preview": {
+            "method": "GET",
+            "path": "/d/{project}/{slug}/preview",
+            "note": "original HTML rendered in a sandboxed opaque origin (send X-Gist-Html: raw on PUT to make it the default view)"
+        },
         "pdf": { "method": "GET", "path": "/d/{project}/{slug}/pdf" },
         "delete": { "method": "DELETE", "path": "/api/docs/{project}/{slug}" },
         "media": {
@@ -624,10 +661,7 @@ async fn login_post(
     let key = login_client_key(&headers);
     let now = Instant::now();
     {
-        let mut limiter = app
-            .login_limiter
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut limiter = app.login_limiter.lock().unwrap_or_else(|e| e.into_inner());
         if limiter.is_limited(&key, now) {
             return (
                 StatusCode::TOO_MANY_REQUESTS,
@@ -640,10 +674,7 @@ async fn login_post(
         }
     }
     if !app.token.matches(form.token.trim()) {
-        let mut limiter = app
-            .login_limiter
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut limiter = app.login_limiter.lock().unwrap_or_else(|e| e.into_inner());
         limiter.record_failure(&key, now);
         return (
             StatusCode::UNAUTHORIZED,
@@ -655,10 +686,7 @@ async fn login_post(
             .into_response();
     }
     {
-        let mut limiter = app
-            .login_limiter
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut limiter = app.login_limiter.lock().unwrap_or_else(|e| e.into_inner());
         limiter.clear_key(&key);
     }
     set_cookie_and_redirect(&app, &headers, &next)
@@ -768,10 +796,16 @@ async fn save_doc(
         .get("x-gist-media")
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.trim().eq_ignore_ascii_case("replace"));
+    let is_html = view_kind(&content_type, &slug) == Kind::Html;
+    let raw_html = is_html
+        && headers
+            .get("x-gist-html")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("raw"));
 
     match app
         .store
-        .put(&project, &slug, title, content_type, &body)
+        .put_with_raw(&project, &slug, title, content_type, &body, raw_html)
         .await
     {
         Ok(meta) => {
@@ -785,21 +819,27 @@ async fn save_doc(
                 Err(e) => return comment_error(e),
             };
             let url = public_doc_url(&app, &headers, &meta);
-            (
-                StatusCode::CREATED,
-                Json(serde_json::json!({
-                    "project": meta.project,
-                    "slug": meta.slug,
-                    "title": meta.title,
-                    "content_type": meta.content_type,
-                    "bytes": meta.bytes,
-                    "url": url,
-                    "raw_url": format!("{url}/raw"),
-                    "updated": meta.updated.format(&Rfc3339).unwrap_or_default(),
-                    "comments": comments,
-                })),
-            )
-                .into_response()
+            let mut payload = serde_json::json!({
+                "project": meta.project,
+                "slug": meta.slug,
+                "title": meta.title,
+                "content_type": meta.content_type,
+                "bytes": meta.bytes,
+                "url": url,
+                "raw_url": format!("{url}/raw"),
+                "updated": meta.updated.format(&Rfc3339).unwrap_or_default(),
+                "comments": comments,
+            });
+            if is_html {
+                if let Some(obj) = payload.as_object_mut() {
+                    obj.insert("raw_html".into(), serde_json::json!(meta.raw_html));
+                    obj.insert(
+                        "preview_url".into(),
+                        serde_json::json!(format!("{url}/preview")),
+                    );
+                }
+            }
+            (StatusCode::CREATED, Json(payload)).into_response()
         }
         Err(e) => store_error(e),
     }
@@ -859,6 +899,7 @@ async fn create_multipart(
     let mut content_type: Option<String> = None;
     let mut body: Option<Bytes> = None;
     let mut media_parts: Vec<(String, Bytes)> = Vec::new();
+    let mut want_raw_html = false;
 
     while let Ok(Some(field)) = multipart.next_field().await {
         let name = field.name().unwrap_or("").to_string();
@@ -882,6 +923,16 @@ async fn create_multipart(
                     if !v.trim().is_empty() {
                         title = Some(v.trim().to_string());
                     }
+                }
+            }
+            "raw_html" => {
+                if let Ok(v) = field.text().await {
+                    let v = v.trim();
+                    want_raw_html = v == "1"
+                        || v.eq_ignore_ascii_case("true")
+                        || v.eq_ignore_ascii_case("on")
+                        || v.eq_ignore_ascii_case("yes")
+                        || v.eq_ignore_ascii_case("raw");
                 }
             }
             "file" => {
@@ -972,7 +1023,13 @@ async fn create_multipart(
         };
         clean_media.push((rel, bytes));
     }
-    match app.store.put(&project, &slug, title, ct, &body).await {
+    let is_html = view_kind(&ct, &slug) == Kind::Html;
+    let raw_html = is_html && want_raw_html;
+    match app
+        .store
+        .put_with_raw(&project, &slug, title, ct, &body, raw_html)
+        .await
+    {
         Ok(meta) => {
             for (rel, bytes) in &clean_media {
                 if let Err(e) = app.store.put_media(&project, &slug, rel, bytes).await {
@@ -987,46 +1044,71 @@ async fn create_multipart(
                 Redirect::to(&meta.href()).into_response()
             } else {
                 let url = public_doc_url(&app, &headers, &meta);
-                (
-                    StatusCode::CREATED,
-                    Json(serde_json::json!({
-                        "project": meta.project,
-                        "slug": meta.slug,
-                        "title": meta.title,
-                        "url": url,
-                        "comments": comments,
-                    })),
-                )
-                    .into_response()
+                let mut payload = serde_json::json!({
+                    "project": meta.project,
+                    "slug": meta.slug,
+                    "title": meta.title,
+                    "url": url,
+                    "comments": comments,
+                });
+                if is_html {
+                    if let Some(obj) = payload.as_object_mut() {
+                        obj.insert("raw_html".into(), serde_json::json!(meta.raw_html));
+                        obj.insert(
+                            "preview_url".into(),
+                            serde_json::json!(format!("{url}/preview")),
+                        );
+                    }
+                }
+                (StatusCode::CREATED, Json(payload)).into_response()
             }
         }
         Err(e) => store_error(e),
     }
 }
 
+#[derive(Debug, Default, Deserialize)]
+struct DocViewQuery {
+    view: Option<String>,
+}
+
 async fn view_doc(
     State(app): State<App>,
     Path(slug): Path<String>,
+    Query(query): Query<DocViewQuery>,
     headers: HeaderMap,
 ) -> Response {
-    show_doc(app, DEFAULT_PROJECT.to_string(), slug, headers).await
+    show_doc(app, DEFAULT_PROJECT.to_string(), slug, query, headers).await
 }
 
 async fn view_doc_p(
     State(app): State<App>,
     Path((project, slug)): Path<(String, String)>,
+    Query(query): Query<DocViewQuery>,
     headers: HeaderMap,
 ) -> Response {
-    show_doc(app, project, slug, headers).await
+    show_doc(app, project, slug, query, headers).await
 }
 
-async fn show_doc(app: App, project: String, slug: String, headers: HeaderMap) -> Response {
+async fn show_doc(
+    app: App,
+    project: String,
+    slug: String,
+    query: DocViewQuery,
+    headers: HeaderMap,
+) -> Response {
     if !authed(&app, &headers) {
-        let path = if project == DEFAULT_PROJECT {
+        let mut path = if project == DEFAULT_PROJECT {
             format!("/d/{slug}")
         } else {
             format!("/d/{project}/{slug}")
         };
+        if let Some(view) = query.view.as_deref() {
+            if matches!(view, "preview" | "sanitized") {
+                path.push_str("?view=");
+                path.push_str(view);
+            }
+        }
         return redirect_to_login(&path);
     }
     let meta = match app.store.get_meta(&project, &slug).await {
@@ -1041,10 +1123,20 @@ async fn show_doc(app: App, project: String, slug: String, headers: HeaderMap) -
         Err(e) => return store_error(e),
     };
     let kind = view_kind(&meta.content_type, &meta.slug);
+    let html_preview = kind == Kind::Html
+        && match query.view.as_deref().map(str::trim) {
+            Some(v) if v.eq_ignore_ascii_case("preview") => true,
+            Some(v) if v.eq_ignore_ascii_case("sanitized") => false,
+            _ => meta.raw_html,
+        };
     let media_prefix = format!("{}/media", meta.href());
     let notes_json;
     let notes_open;
-    let rendered = if comments::commentable(kind) {
+    let rendered = if html_preview {
+        notes_open = comments::open_count(&app.store, &project, &slug).await;
+        notes_json = String::new();
+        Rendered::default()
+    } else if comments::commentable(kind) {
         match comments::prepare(
             &app.store,
             &project,
@@ -1072,7 +1164,7 @@ async fn show_doc(app: App, project: String, slug: String, headers: HeaderMap) -
             View::Binary => Rendered::default(),
         }
     };
-    let notes = if comments::commentable(kind) {
+    let notes = if !html_preview && comments::commentable(kind) {
         Some(pages::NotesEmbed {
             json: &notes_json,
             open: notes_open,
@@ -1090,7 +1182,17 @@ async fn show_doc(app: App, project: String, slug: String, headers: HeaderMap) -
         .position(|d| d.slug == meta.slug && d.project == meta.project);
     let newer = idx.and_then(|i| i.checked_sub(1).and_then(|j| same.get(j)));
     let older = idx.and_then(|i| same.get(i + 1));
-    Html(pages::document(&meta, kind, &rendered, newer, older, notes)).into_response()
+    Html(pages::document(
+        &meta,
+        kind,
+        &rendered,
+        newer,
+        older,
+        notes,
+        html_preview,
+        notes_open,
+    ))
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -1158,15 +1260,7 @@ async fn comments_post(
         by,
         block: form.block,
     };
-    match comments::create(
-        &app.store,
-        &meta,
-        &body,
-        note,
-        &origin(&app, &headers),
-    )
-    .await
-    {
+    match comments::create(&app.store, &meta, &body, note, &origin(&app, &headers)).await {
         Ok(comment) => (StatusCode::CREATED, Json(comment)).into_response(),
         Err(e) => comment_error(e),
     }
@@ -1229,15 +1323,7 @@ async fn set_comment_resolved(
         Ok(meta) => meta,
         Err(e) => return store_error(e),
     };
-    match comments::set_resolved(
-        &app.store,
-        &meta,
-        &id,
-        resolved,
-        &origin(&app, &headers),
-    )
-    .await
-    {
+    match comments::set_resolved(&app.store, &meta, &id, resolved, &origin(&app, &headers)).await {
         Ok(comment) => Json(comment).into_response(),
         Err(e) => comment_error(e),
     }
@@ -1306,6 +1392,99 @@ fn comment_error(e: comments::CommentError) -> Response {
 
 async fn raw_doc(State(app): State<App>, Authed: Authed, Path(slug): Path<String>) -> Response {
     raw_body(app, DEFAULT_PROJECT.to_string(), slug).await
+}
+
+async fn preview_doc(
+    State(app): State<App>,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    show_preview(app, DEFAULT_PROJECT.to_string(), slug, headers).await
+}
+
+async fn preview_doc_p(
+    State(app): State<App>,
+    Path((project, slug)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    show_preview(app, project, slug, headers).await
+}
+
+async fn show_preview(app: App, project: String, slug: String, headers: HeaderMap) -> Response {
+    if !authed(&app, &headers) {
+        if wants_html(&headers) {
+            let path = if project == DEFAULT_PROJECT {
+                format!("/d/{slug}/preview")
+            } else {
+                format!("/d/{project}/{slug}/preview")
+            };
+            return redirect_to_login(&path);
+        }
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let meta = match app.store.get_meta(&project, &slug).await {
+        Ok(m) => m,
+        Err(StoreError::NotFound | StoreError::BadSlug) => {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+        Err(e) => return store_error(e),
+    };
+    if view_kind(&meta.content_type, &meta.slug) != Kind::Html {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let body = match app.store.get_content(&project, &slug).await {
+        Ok(b) => b,
+        Err(e) => return store_error(e),
+    };
+
+    // Because `/preview` runs in a sandboxed opaque origin (no `allow-same-origin`),
+    // subresource fetches do not carry `SameSite=Lax` cookies. Inline any attached
+    // relative media as `data:` URIs so multi-file HTML mockups render intact.
+    let out_body: Vec<u8> = if let Ok(text) = std::str::from_utf8(&body) {
+        let refs = media::referenced_media(text);
+        if refs.is_empty() {
+            body
+        } else {
+            let mut replacements = HashMap::new();
+            let mut budget = PREVIEW_MEDIA_MAX_BYTES;
+            for rel in refs {
+                if let Ok((clean_rel, bytes)) = app.store.get_media(&project, &slug, &rel).await {
+                    if bytes.len() <= budget {
+                        budget -= bytes.len();
+                        let mime = content_type_from_filename(&clean_rel);
+                        let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                        replacements.insert(clean_rel, format!("data:{mime};base64,{encoded}"));
+                    }
+                }
+            }
+            if replacements.is_empty() {
+                body
+            } else {
+                media::rewrite_preview_media(text, &replacements).into_bytes()
+            }
+        }
+    } else {
+        body
+    };
+
+    let mut res = Response::new(Body::from(out_body));
+    res.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=utf-8"),
+    );
+    res.headers_mut().insert(
+        header::HeaderName::from_static("content-security-policy"),
+        HeaderValue::from_static(PREVIEW_CSP),
+    );
+    res.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    res.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    res
 }
 
 async fn pdf_doc(State(app): State<App>, Path(slug): Path<String>, headers: HeaderMap) -> Response {
@@ -2564,10 +2743,7 @@ mod tests {
         .await
         .unwrap();
         let rewritten = body_string(res).await;
-        assert!(
-            rewritten.contains("\"anchor\":\"changed\""),
-            "{rewritten}"
-        );
+        assert!(rewritten.contains("\"anchor\":\"changed\""), "{rewritten}");
 
         let res = app
             .clone()
@@ -2629,7 +2805,9 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
 
-        let res = put(app.clone(), "# Notes\n\nNothing about pictures.\n").await.unwrap();
+        let res = put(app.clone(), "# Notes\n\nNothing about pictures.\n")
+            .await
+            .unwrap();
         let lost = body_string(res).await;
         assert!(lost.contains("\"anchor\":\"lost\""), "{lost}");
 
@@ -2654,7 +2832,9 @@ mod tests {
                     .uri("/d/inbox/notes.md/comments")
                     .header("authorization", auth)
                     .header("content-type", "application/json")
-                    .body(Body::from(r#"{"quote":"not in the document","body":"nope"}"#))
+                    .body(Body::from(
+                        r#"{"quote":"not in the document","body":"nope"}"#,
+                    ))
                     .unwrap(),
             )
             .await
@@ -2755,12 +2935,32 @@ mod tests {
                     .uri("/d/inbox/arch.svg")
                     .header("authorization", auth)
                     .header("content-type", "image/svg+xml")
-                    .body(Body::from("<svg viewBox='0 0 200 100' xmlns='http://www.w3.org/2000/svg'/>"))
+                    .body(Body::from(
+                        "<svg viewBox='0 0 200 100' xmlns='http://www.w3.org/2000/svg'/>",
+                    ))
                     .unwrap(),
             )
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::CREATED);
+
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/d/inbox/arch.svg")
+                    .header("authorization", auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let view_html = body_string(res).await;
+        assert!(
+            view_html.contains(r#"<img class="preview" src="/d/inbox/arch.svg/raw""#),
+            "{view_html}"
+        );
 
         let res = app
             .oneshot(
@@ -2845,7 +3045,10 @@ mod tests {
         let article = page.split("<article class=\"doc\"").nth(1).unwrap_or("");
         assert!(article.contains("diagram-wrap"), "{article}");
         assert!(!article.contains("mermaid-wrap"), "{article}");
-        assert!(article.contains("data-diagram-title=\"Core Architecture\""), "{article}");
+        assert!(
+            article.contains("data-diagram-title=\"Core Architecture\""),
+            "{article}"
+        );
         assert!(article.contains("data-block=\"b2\""), "{article}");
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -2968,10 +3171,345 @@ mod tests {
         };
         let mut headers = HeaderMap::new();
         headers.insert(header::HOST, HeaderValue::from_static("evil.com/path"));
-        headers.insert(
-            "x-forwarded-proto",
-            HeaderValue::from_static("javascript"),
-        );
+        headers.insert("x-forwarded-proto", HeaderValue::from_static("javascript"));
         assert_eq!(origin(&app, &headers), "http://localhost");
+    }
+
+    #[tokio::test]
+    async fn raw_html_put_preview_and_sandbox_csp() {
+        let dir = std::env::temp_dir().join(format!("gist-test-{}", nanoid::nanoid!(6)));
+        let app = test_app(dir.clone());
+        let auth = "Bearer test-token-16chars";
+        let mockup = "<!doctype html><html><head><style>.hero{color:#9a3f15}</style></head><body><h1 class=\"hero\">Pricing UI</h1><script>window.__ok = 1;</script></body></html>";
+
+        // Upload with X-Gist-Html: raw
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("PUT")
+                    .uri("/d/ui/mockup.html")
+                    .header("authorization", auth)
+                    .header("content-type", "text/html")
+                    .header("x-gist-html", "raw")
+                    .body(Body::from(mockup))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let put_json: serde_json::Value = serde_json::from_str(&body_string(res).await).unwrap();
+        assert_eq!(put_json["raw_html"], true);
+        assert_eq!(
+            put_json["preview_url"],
+            "http://gist.test/d/ui/mockup.html/preview"
+        );
+
+        // Default document view opens in sandboxed iframe preview
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/d/ui/mockup.html")
+                    .header("authorization", auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let view_html = body_string(res).await;
+        assert!(view_html.contains("class=\"preview-frame\""), "{view_html}");
+        assert!(
+            view_html.contains("src=\"/d/ui/mockup.html/preview\""),
+            "{view_html}"
+        );
+        assert!(!view_html.contains("allow-same-origin"), "{view_html}");
+        assert!(!view_html.contains("window.__ok"), "{view_html}");
+
+        // ?view=sanitized switches back to ammonia-sanitized HTML
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/d/ui/mockup.html?view=sanitized")
+                    .header("authorization", auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let san_html = body_string(res).await;
+        assert!(san_html.contains("Pricing UI"), "{san_html}");
+        assert!(!san_html.contains("window.__ok"), "{san_html}");
+        assert!(!san_html.contains("class=\"preview-frame\""), "{san_html}");
+
+        // /preview serves original HTML under an opaque-origin sandbox CSP
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/d/ui/mockup.html/preview")
+                    .header("authorization", auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let ct = res
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert_eq!(ct, "text/html; charset=utf-8");
+        let csp = res
+            .headers()
+            .get("content-security-policy")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(csp.contains("sandbox"), "{csp}");
+        assert!(csp.contains("allow-scripts"), "{csp}");
+        assert!(csp.contains("frame-ancestors 'self'"), "{csp}");
+        assert!(!csp.contains("allow-same-origin"), "{csp}");
+        assert!(!csp.contains("allow-top-navigation"), "{csp}");
+        let preview_body = body_string(res).await;
+        assert!(preview_body.contains("<style>.hero{color:#9a3f15}</style>"));
+        assert!(preview_body.contains("<script>window.__ok = 1;</script>"));
+
+        // /raw continues to serve HTML source as text/plain
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/d/ui/mockup.html/raw")
+                    .header("authorization", auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let raw_ct = res
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert_eq!(raw_ct, "text/plain; charset=utf-8");
+
+        // Unauthenticated /preview is blocked (401 for API, login redirect for browser)
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/d/ui/mockup.html/preview")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/d/ui/mockup.html/preview")
+                    .header(header::ACCEPT, "text/html")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(res.status().is_redirection());
+        assert_eq!(
+            res.headers()
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok()),
+            Some("/login?next=/d/ui/mockup.html/preview")
+        );
+
+        // Non-HTML doc has no /preview
+        let _ = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("PUT")
+                    .uri("/d/inbox/notes.md")
+                    .header("authorization", auth)
+                    .header("content-type", "text/markdown")
+                    .body(Body::from("# Hello"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let res = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/d/inbox/notes.md/preview")
+                    .header("authorization", auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn raw_html_preview_inlines_attached_media() {
+        let dir = std::env::temp_dir().join(format!("gist-test-{}", nanoid::nanoid!(6)));
+        let app = test_app(dir.clone());
+        let auth = "Bearer test-token-16chars";
+        let html = r#"<!doctype html><html><body><img src="images/logo.png"><script>const x = 'images/logo.png';</script></body></html>"#;
+
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("PUT")
+                    .uri("/d/ui/landing.html")
+                    .header("authorization", auth)
+                    .header("content-type", "text/html")
+                    .header("x-gist-html", "raw")
+                    .body(Body::from(html))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+
+        let png_bytes = b"\x89PNG\r\n\x1a\nfake";
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("PUT")
+                    .uri("/d/ui/landing.html/media/images/logo.png")
+                    .header("authorization", auth)
+                    .header("content-type", "image/png")
+                    .body(Body::from(&png_bytes[..]))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+
+        let res = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/d/ui/landing.html/preview")
+                    .header("authorization", auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_string(res).await;
+        let expected_b64 = base64::engine::general_purpose::STANDARD.encode(png_bytes);
+        assert!(
+            body.contains(&format!(
+                r#"<img src="data:image/png;base64,{expected_b64}">"#
+            )),
+            "{body}"
+        );
+        assert!(body.contains("const x = 'images/logo.png';"), "{body}");
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn sanitized_html_stays_default_and_multipart_supports_raw_html() {
+        let dir = std::env::temp_dir().join(format!("gist-test-{}", nanoid::nanoid!(6)));
+        let app = test_app(dir.clone());
+        let auth = "Bearer test-token-16chars";
+
+        // Regular HTML upload stays sanitized by default, with Preview link available.
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("PUT")
+                    .uri("/d/inbox/report.html")
+                    .header("authorization", auth)
+                    .header("content-type", "text/html")
+                    .body(Body::from("<h1>Report</h1><script>alert(1)</script>"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let json: serde_json::Value = serde_json::from_str(&body_string(res).await).unwrap();
+        assert_eq!(json["raw_html"], false);
+
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/d/inbox/report.html")
+                    .header("authorization", auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let html = body_string(res).await;
+        assert!(html.contains("<article class=\"doc\""), "{html}");
+        assert!(!html.contains("alert(1)"), "{html}");
+        assert!(
+            html.contains("href=\"/d/inbox/report.html?view=preview\""),
+            "{html}"
+        );
+
+        // Multipart upload with raw_html=1 defaults to preview mode.
+        let boundary = "----gistbound";
+        let form_body = format!(
+            "--{b}\r\nContent-Disposition: form-data; name=\"project\"\r\n\r\nui\r\n\
+             --{b}\r\nContent-Disposition: form-data; name=\"raw_html\"\r\n\r\n1\r\n\
+             --{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"card.html\"\r\nContent-Type: text/html\r\n\r\n<style>body{{margin:0}}</style><div>Mockup</div>\r\n\
+             --{b}--\r\n",
+            b = boundary
+        );
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/d")
+                    .header("authorization", auth)
+                    .header(
+                        header::CONTENT_TYPE,
+                        format!("multipart/form-data; boundary={boundary}"),
+                    )
+                    .body(Body::from(form_body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let form_json: serde_json::Value = serde_json::from_str(&body_string(res).await).unwrap();
+        assert_eq!(form_json["raw_html"], true);
+
+        let res = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/d/ui/card.html")
+                    .header("authorization", auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let card_page = body_string(res).await;
+        assert!(
+            card_page.contains("src=\"/d/ui/card.html/preview\""),
+            "{card_page}"
+        );
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

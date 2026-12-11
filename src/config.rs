@@ -317,10 +317,10 @@ mod clash_tests {
 
     #[test]
     fn different_token_against_a_remote_is_a_clash() {
-        let existing = cfg("https://gist.neitomic.xyz", "realtokenrealtoken");
+        let existing = cfg("https://gist.example.com", "realtokenrealtoken");
         assert_eq!(
             client_clash(&existing, "devtokendevtoken"),
-            Some("https://gist.neitomic.xyz".to_string())
+            Some("https://gist.example.com".to_string())
         );
     }
 

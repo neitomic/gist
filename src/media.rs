@@ -3,7 +3,7 @@
 //! absolute paths, and other file types are refused so a page cannot point
 //! the server at something outside its own media directory.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub const MAX_MEDIA_FILES: usize = 64;
@@ -566,6 +566,252 @@ fn hex_val(b: u8) -> Option<u8> {
     }
 }
 
+/// Replace relative media references (`src`, `poster`, `href`, `srcset`) inside
+/// HTML opening tags using `replacements` (normalized media rel -> data URI).
+/// Leaves `<script>`, `<style>`, and HTML comments untouched.
+pub fn rewrite_preview_media(html: &str, replacements: &HashMap<String, String>) -> String {
+    if replacements.is_empty() {
+        return html.to_string();
+    }
+    let bytes = html.as_bytes();
+    let mut out = String::with_capacity(html.len());
+    let mut i = 0;
+
+    while i < bytes.len() {
+        let Some(rel_lt) = html[i..].find('<') else {
+            out.push_str(&html[i..]);
+            break;
+        };
+        let lt = i + rel_lt;
+        out.push_str(&html[i..lt]);
+
+        // HTML comment <!-- ... -->
+        if html[lt..].starts_with("<!--") {
+            let end = html[lt + 4..]
+                .find("-->")
+                .map(|p| lt + 4 + p + 3)
+                .unwrap_or(bytes.len());
+            out.push_str(&html[lt..end]);
+            i = end;
+            continue;
+        }
+
+        // Only rewrite opening tags like `<img ...>` (not `</...>`, `<!...>`, `<?...>`).
+        let next = bytes.get(lt + 1).copied().unwrap_or(0);
+        if !next.is_ascii_alphabetic() {
+            out.push('<');
+            i = lt + 1;
+            continue;
+        }
+
+        let name_start = lt + 1;
+        let mut name_end = name_start;
+        while name_end < bytes.len()
+            && (bytes[name_end].is_ascii_alphanumeric() || matches!(bytes[name_end], b'-' | b':'))
+        {
+            name_end += 1;
+        }
+        let tag_name = &html[name_start..name_end];
+
+        let Some(tag_end) = find_tag_end(bytes, name_end) else {
+            out.push_str(&html[lt..]);
+            break;
+        };
+
+        let tag_slice = &html[lt..=tag_end];
+        out.push_str(&rewrite_tag_attrs(tag_slice, replacements));
+        i = tag_end + 1;
+
+        // Skip rawtext content of `<script>` and `<style>` until their closing tag.
+        if tag_name.eq_ignore_ascii_case("script") || tag_name.eq_ignore_ascii_case("style") {
+            let close_pat = format!("</{}", tag_name.to_ascii_lowercase());
+            let lower_rest = html[i..].to_ascii_lowercase();
+            let mut search = 0;
+            let mut found_end = None;
+            while let Some(pos) = lower_rest[search..].find(&close_pat) {
+                let abs = search + pos;
+                let after = abs + close_pat.len();
+                let boundary = lower_rest
+                    .as_bytes()
+                    .get(after)
+                    .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>');
+                if boundary {
+                    found_end = Some(i + abs);
+                    break;
+                }
+                search = after;
+            }
+            let stop = found_end.unwrap_or(bytes.len());
+            out.push_str(&html[i..stop]);
+            i = stop;
+        }
+    }
+
+    out
+}
+
+fn find_tag_end(bytes: &[u8], mut i: usize) -> Option<usize> {
+    let mut quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match quote {
+            Some(q) => {
+                if b == q {
+                    quote = None;
+                }
+            }
+            None => match b {
+                b'"' | b'\'' => quote = Some(b),
+                b'>' => return Some(i),
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    None
+}
+
+fn rewrite_tag_attrs(tag: &str, replacements: &HashMap<String, String>) -> String {
+    let bytes = tag.as_bytes();
+    let mut out = String::with_capacity(tag.len());
+    // Skip `<tagname`
+    let mut i = 1;
+    while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' && bytes[i] != b'/'
+    {
+        i += 1;
+    }
+    out.push_str(&tag[..i]);
+
+    while i < bytes.len() {
+        let ws_start = i;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        out.push_str(&tag[ws_start..i]);
+        if i >= bytes.len() || bytes[i] == b'>' || bytes[i] == b'/' {
+            out.push_str(&tag[i..]);
+            break;
+        }
+
+        let name_start = i;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && !matches!(bytes[i], b'=' | b'>' | b'/')
+        {
+            i += 1;
+        }
+        let attr_name = &tag[name_start..i];
+        out.push_str(attr_name);
+
+        let eq_ws = i;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'=' {
+            out.push_str(&tag[eq_ws..i]);
+            continue;
+        }
+        i += 1; // '='
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        out.push_str(&tag[eq_ws..i]);
+        if i >= bytes.len() {
+            break;
+        }
+
+        let (quote, val_start, val_end, after_val) = if matches!(bytes[i], b'"' | b'\'') {
+            let q = bytes[i];
+            let vs = i + 1;
+            let mut ve = vs;
+            while ve < bytes.len() && bytes[ve] != q {
+                ve += 1;
+            }
+            let next = if ve < bytes.len() { ve + 1 } else { ve };
+            (Some(q as char), vs, ve, next)
+        } else {
+            let vs = i;
+            let mut ve = vs;
+            while ve < bytes.len() && !bytes[ve].is_ascii_whitespace() && bytes[ve] != b'>' {
+                ve += 1;
+            }
+            (None, vs, ve, ve)
+        };
+
+        let val = &tag[val_start..val_end];
+        let rewritten = if attr_name.eq_ignore_ascii_case("srcset") {
+            rewrite_preview_srcset(val, replacements)
+        } else if attr_name.eq_ignore_ascii_case("src")
+            || attr_name.eq_ignore_ascii_case("poster")
+            || attr_name.eq_ignore_ascii_case("href")
+        {
+            lookup_preview_replacement(val, replacements).map(|s| s.to_string())
+        } else {
+            None
+        };
+
+        if let Some(new_val) = rewritten {
+            match quote {
+                Some(q) => {
+                    out.push(q);
+                    out.push_str(&new_val);
+                    out.push(q);
+                }
+                None => {
+                    out.push('"');
+                    out.push_str(&new_val);
+                    out.push('"');
+                }
+            }
+        } else {
+            out.push_str(&tag[i..after_val]);
+        }
+        i = after_val;
+    }
+
+    out
+}
+
+fn lookup_preview_replacement<'a>(
+    raw: &str,
+    replacements: &'a HashMap<String, String>,
+) -> Option<&'a str> {
+    let trimmed = raw.trim();
+    if !is_path_relative(trimmed) {
+        return None;
+    }
+    let rel = normalize_media_rel(strip_query_frag(trimmed))?;
+    replacements.get(&rel).map(String::as_str)
+}
+
+fn rewrite_preview_srcset(value: &str, replacements: &HashMap<String, String>) -> Option<String> {
+    let mut changed = false;
+    let parts: Vec<String> = value
+        .split(',')
+        .map(|entry| {
+            let trimmed = entry.trim();
+            let mut pieces = trimmed.splitn(2, char::is_whitespace);
+            let url = pieces.next().unwrap_or("");
+            let rest = pieces.next().map(str::trim).unwrap_or("");
+            if let Some(new_url) = lookup_preview_replacement(url, replacements) {
+                changed = true;
+                if rest.is_empty() {
+                    new_url.to_string()
+                } else {
+                    format!("{new_url} {rest}")
+                }
+            } else {
+                trimmed.to_string()
+            }
+        })
+        .collect();
+    if changed {
+        Some(parts.join(", "))
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -672,5 +918,41 @@ mod tests {
         assert_eq!(got.assets.len(), 1);
         assert_eq!(got.assets[0].0, "img/a.png");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn rewrite_preview_media_inlines_tag_attrs_and_skips_scripts() {
+        let mut map = HashMap::new();
+        map.insert(
+            "images/hero.png".to_string(),
+            "data:image/png;base64,AAAA".to_string(),
+        );
+        map.insert(
+            "thumb.jpg".to_string(),
+            "data:image/jpeg;base64,BBBB".to_string(),
+        );
+        let html = r#"<!doctype html>
+<html>
+<head><style>.bg { background: url(images/hero.png); }</style></head>
+<body>
+  <!-- <img src="images/hero.png"> -->
+  <img src="./images/hero.png" alt="Hero">
+  <img srcset="images/hero.png 1x, https://cdn.example/x.png 2x">
+  <video poster="thumb.jpg" src="https://cdn.example/v.mp4"></video>
+  <a href="other.html">keep link</a>
+  <script>const s = '<img src="images/hero.png">';</script>
+</body>
+</html>"#;
+        let out = rewrite_preview_media(html, &map);
+        assert!(out.contains(r#"<img src="data:image/png;base64,AAAA" alt="Hero">"#));
+        assert!(
+            out.contains(r#"srcset="data:image/png;base64,AAAA 1x, https://cdn.example/x.png 2x""#)
+        );
+        assert!(out.contains(
+            r#"<video poster="data:image/jpeg;base64,BBBB" src="https://cdn.example/v.mp4">"#
+        ));
+        assert!(out.contains(r#"<a href="other.html">keep link</a>"#));
+        assert!(out.contains(r#"<!-- <img src="images/hero.png"> -->"#));
+        assert!(out.contains(r#"const s = '<img src="images/hero.png">';"#));
     }
 }

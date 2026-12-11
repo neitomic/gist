@@ -45,6 +45,9 @@ pub fn view_kind(content_type: &str, slug: &str) -> Kind {
     if ct.contains("html") || slug.ends_with(".html") || slug.ends_with(".htm") {
         return Kind::Html;
     }
+    if ct.starts_with("image/") {
+        return Kind::Image;
+    }
     if ct.starts_with("text/")
         || ct.contains("json")
         || ct.contains("xml")
@@ -68,9 +71,6 @@ pub fn view_kind(content_type: &str, slug: &str) -> Kind {
         )
     {
         return Kind::Text;
-    }
-    if ct.starts_with("image/") {
-        return Kind::Image;
     }
     if ct == "application/pdf" || slug.ends_with(".pdf") {
         return Kind::Pdf;
@@ -161,7 +161,8 @@ pub fn render_document(kind: Kind, body: &[u8], media_prefix: Option<&str>) -> V
             let text = String::from_utf8_lossy(body);
             let html = postprocess_svgs(wrap_tables(sanitize(&text, media_prefix)));
             let (html, toc) = extract_html_toc(html);
-            let has_mermaid = html.contains("class=\"mermaid\"") || html.contains("class='mermaid'");
+            let has_mermaid =
+                html.contains("class=\"mermaid\"") || html.contains("class='mermaid'");
             View::Html(Rendered {
                 html,
                 toc,
@@ -220,10 +221,7 @@ fn extract_markdown_svgs(md: &str) -> (String, Vec<String>) {
     let mut fence: Option<(char, usize)> = None;
     let mut i = 0;
     while i < md.len() {
-        let line_end = md[i..]
-            .find('\n')
-            .map(|n| i + n + 1)
-            .unwrap_or(md.len());
+        let line_end = md[i..].find('\n').map(|n| i + n + 1).unwrap_or(md.len());
         let line = &md[i..line_end];
         let trimmed = line.trim_start();
 
@@ -631,7 +629,13 @@ fn sanitize(html: &str, media_prefix: Option<&str>) -> String {
         .add_tag_attributes("input", ["type", "checked", "disabled"])
         .add_tag_attributes(
             "button",
-            ["type", "disabled", "data-motion-action", "aria-pressed", "aria-label"],
+            [
+                "type",
+                "disabled",
+                "data-motion-action",
+                "aria-pressed",
+                "aria-label",
+            ],
         )
         .add_tag_attributes(
             "span",
@@ -706,11 +710,23 @@ fn sanitize(html: &str, media_prefix: Option<&str>) -> String {
     builder
         .add_tag_attributes(
             "marker",
-            ["markerWidth", "markerHeight", "refX", "refY", "orient", "markerUnits"],
+            [
+                "markerWidth",
+                "markerHeight",
+                "refX",
+                "refY",
+                "orient",
+                "markerUnits",
+            ],
         )
         .add_tag_attributes(
             "pattern",
-            ["patternUnits", "patternContentUnits", "patternTransform", "href"],
+            [
+                "patternUnits",
+                "patternContentUnits",
+                "patternTransform",
+                "href",
+            ],
         )
         .add_tag_attributes(
             "linearGradient",
@@ -718,24 +734,53 @@ fn sanitize(html: &str, media_prefix: Option<&str>) -> String {
         )
         .add_tag_attributes(
             "radialGradient",
-            ["fx", "fy", "fr", "gradientUnits", "gradientTransform", "spreadMethod", "href"],
+            [
+                "fx",
+                "fy",
+                "fr",
+                "gradientUnits",
+                "gradientTransform",
+                "spreadMethod",
+                "href",
+            ],
         )
         .add_tag_attributes("stop", ["offset", "stop-color", "stop-opacity"])
         .add_tag_attributes("clipPath", ["clipPathUnits"])
         .add_tag_attributes("mask", ["maskUnits", "maskContentUnits"])
         .add_tag_attributes(
             "filter",
-            ["filterUnits", "primitiveUnits", "color-interpolation-filters"],
+            [
+                "filterUnits",
+                "primitiveUnits",
+                "color-interpolation-filters",
+            ],
         )
         .add_tag_attributes(
             "feTurbulence",
-            ["type", "baseFrequency", "numOctaves", "seed", "stitchTiles", "result"],
+            [
+                "type",
+                "baseFrequency",
+                "numOctaves",
+                "seed",
+                "stitchTiles",
+                "result",
+            ],
         )
         .add_tag_attributes(
             "feDisplacementMap",
-            ["in", "in2", "scale", "xChannelSelector", "yChannelSelector", "result"],
+            [
+                "in",
+                "in2",
+                "scale",
+                "xChannelSelector",
+                "yChannelSelector",
+                "result",
+            ],
         )
-        .add_tag_attributes("feGaussianBlur", ["in", "stdDeviation", "edgeMode", "result"])
+        .add_tag_attributes(
+            "feGaussianBlur",
+            ["in", "stdDeviation", "edgeMode", "result"],
+        )
         .add_tag_attributes("feOffset", ["in", "dx", "dy", "result"])
         .add_tag_attributes("feFlood", ["flood-color", "flood-opacity", "result"])
         .add_tag_attributes(
@@ -746,11 +791,21 @@ fn sanitize(html: &str, media_prefix: Option<&str>) -> String {
         .add_tag_attributes("feColorMatrix", ["in", "type", "values", "result"])
         .add_tag_attributes(
             "feDropShadow",
-            ["dx", "dy", "stdDeviation", "flood-color", "flood-opacity", "result"],
+            [
+                "dx",
+                "dy",
+                "stdDeviation",
+                "flood-color",
+                "flood-opacity",
+                "result",
+            ],
         )
         .add_tag_attributes("feMergeNode", ["in"])
         .add_tag_attributes("use", ["href"])
-        .add_tag_attributes("textPath", ["href", "startOffset", "method", "spacing", "side"]);
+        .add_tag_attributes(
+            "textPath",
+            ["href", "startOffset", "method", "spacing", "side"],
+        );
 
     let prefix = media_prefix.map(str::to_string);
     builder.attribute_filter(move |element, attribute, value| {
@@ -822,7 +877,11 @@ fn strip_head_and_outer_titles(html: &str) -> String {
         if bytes[i] == b'<' {
             if is_tag_open(&lower, i, "svg") {
                 let end = find_tag_end(html, i).unwrap_or(html.len() - 1);
-                if !html[i..=end].trim_end_matches('>').trim_end().ends_with('/') {
+                if !html[i..=end]
+                    .trim_end_matches('>')
+                    .trim_end()
+                    .ends_with('/')
+                {
                     svg_depth += 1;
                 }
                 out.push_str(&html[i..=end]);
@@ -1075,10 +1134,7 @@ fn svg_attr_value(open_tag: &str, wanted: &str) -> Option<String> {
     while i < bytes.len() && bytes[i].is_ascii_whitespace() {
         i += 1;
     }
-    while i < bytes.len()
-        && !bytes[i].is_ascii_whitespace()
-        && bytes[i] != b'>'
-        && bytes[i] != b'/'
+    while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' && bytes[i] != b'/'
     {
         i += 1;
     }
@@ -1185,21 +1241,14 @@ fn namespace_svg_ids(svg_block: &str, prefix: &str) -> String {
     out
 }
 
-fn rewrite_svg_tag_ids(
-    tag: &str,
-    prefix: &str,
-    ids: &std::collections::HashSet<String>,
-) -> String {
+fn rewrite_svg_tag_ids(tag: &str, prefix: &str, ids: &std::collections::HashSet<String>) -> String {
     let bytes = tag.as_bytes();
     let mut out = String::with_capacity(tag.len() + 32);
     let mut i = 0;
     if bytes.get(i) == Some(&b'<') {
         i += 1;
     }
-    while i < bytes.len()
-        && !bytes[i].is_ascii_whitespace()
-        && bytes[i] != b'>'
-        && bytes[i] != b'/'
+    while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' && bytes[i] != b'/'
     {
         i += 1;
     }
@@ -1308,11 +1357,7 @@ fn rewrite_svg_tag_ids(
     out
 }
 
-fn rewrite_url_refs(
-    value: &str,
-    prefix: &str,
-    ids: &std::collections::HashSet<String>,
-) -> String {
+fn rewrite_url_refs(value: &str, prefix: &str, ids: &std::collections::HashSet<String>) -> String {
     let lower = value.to_ascii_lowercase();
     let mut out = String::with_capacity(value.len() + 16);
     let mut pos = 0;
@@ -1326,13 +1371,17 @@ fn rewrite_url_refs(
         };
         let inner = &value[after..after + end_rel];
         let trimmed = inner.trim();
-        let (q, unquoted) = if (trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2)
-            || (trimmed.starts_with('\'') && trimmed.ends_with('\'') && trimmed.len() >= 2)
-        {
-            (Some(trimmed.as_bytes()[0] as char), &trimmed[1..trimmed.len() - 1])
-        } else {
-            (None, trimmed)
-        };
+        let (q, unquoted) =
+            if (trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2)
+                || (trimmed.starts_with('\'') && trimmed.ends_with('\'') && trimmed.len() >= 2)
+            {
+                (
+                    Some(trimmed.as_bytes()[0] as char),
+                    &trimmed[1..trimmed.len() - 1],
+                )
+            } else {
+                (None, trimmed)
+            };
         if let Some(target) = unquoted.trim().strip_prefix('#') {
             if ids.contains(target) {
                 if let Some(q) = q {
@@ -1799,18 +1848,43 @@ graph TD
         assert!(out.html.contains("viewBox=\"0 0 960 480\""), "{}", out.html);
         assert!(out.html.contains("markerWidth=\"8\""), "{}", out.html);
         assert!(out.html.contains("refX=\"7\""), "{}", out.html);
-        assert!(out.html.contains("patternUnits=\"userSpaceOnUse\""), "{}", out.html);
+        assert!(
+            out.html.contains("patternUnits=\"userSpaceOnUse\""),
+            "{}",
+            out.html
+        );
         assert!(out.html.contains("baseFrequency=\"0.02\""), "{}", out.html);
         // IDs are namespaced per SVG block so two diagrams never collide.
         assert!(out.html.contains("id=\"svg-1-arrow\""), "{}", out.html);
-        assert!(out.html.contains("marker-end=\"url(#svg-1-arrow)\""), "{}", out.html);
-        assert!(out.html.contains("fill=\"url(#svg-1-dots)\""), "{}", out.html);
+        assert!(
+            out.html.contains("marker-end=\"url(#svg-1-arrow)\""),
+            "{}",
+            out.html
+        );
+        assert!(
+            out.html.contains("fill=\"url(#svg-1-dots)\""),
+            "{}",
+            out.html
+        );
         assert!(out.html.contains("href=\"#svg-1-dots\""), "{}", out.html);
-        assert!(out.html.contains("aria-labelledby=\"svg-1-t1 svg-1-d1\""), "{}", out.html);
+        assert!(
+            out.html.contains("aria-labelledby=\"svg-1-t1 svg-1-d1\""),
+            "{}",
+            out.html
+        );
         assert!(out.html.contains("id=\"svg-2-arrow\""), "{}", out.html);
-        assert!(out.html.contains("marker-end=\"url(#svg-2-arrow)\""), "{}", out.html);
+        assert!(
+            out.html.contains("marker-end=\"url(#svg-2-arrow)\""),
+            "{}",
+            out.html
+        );
         // Small 24x24 icon without role="img" is NOT wrapped as a diagram.
-        assert_eq!(out.html.matches("class=\"diagram-wrap\"").count(), 2, "{}", out.html);
+        assert_eq!(
+            out.html.matches("class=\"diagram-wrap\"").count(),
+            2,
+            "{}",
+            out.html
+        );
     }
 
     #[test]
@@ -1840,8 +1914,17 @@ graph TD
         let View::Html(out) = render_body(Kind::Markdown, md.as_bytes()) else {
             panic!("expected html");
         };
-        assert_eq!(out.html.matches("class=\"diagram-wrap\"").count(), 1, "{}", out.html);
-        assert!(out.html.contains("marker-end=\"url(#svg-1-arrow)\""), "{}", out.html);
+        assert_eq!(
+            out.html.matches("class=\"diagram-wrap\"").count(),
+            1,
+            "{}",
+            out.html
+        );
+        assert!(
+            out.html.contains("marker-end=\"url(#svg-1-arrow)\""),
+            "{}",
+            out.html
+        );
         assert!(out.html.contains("<rect x=\"10\""), "{}", out.html);
         // Fenced ```svg block stays a highlighted code block, not a rendered diagram.
         assert!(out.html.contains("syn-code"), "{}", out.html);
@@ -1869,7 +1952,11 @@ graph TD
         assert!(out.html.contains("data-step-count=\"2\""), "{}", out.html);
         assert!(out.html.contains("data-motion-item"), "{}", out.html);
         assert!(out.html.contains("pathLength=\"1\""), "{}", out.html);
-        assert!(out.html.contains("data-motion-action=\"play\""), "{}", out.html);
+        assert!(
+            out.html.contains("data-motion-action=\"play\""),
+            "{}",
+            out.html
+        );
         assert!(out.html.contains("data-motion-step-label"), "{}", out.html);
         assert!(!out.html.contains("alert("), "{}", out.html);
         assert!(!out.html.contains("onclick"), "{}", out.html);

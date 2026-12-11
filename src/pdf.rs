@@ -54,8 +54,7 @@ fn bytes_from_markdown(
         None => {
             // Always supply an image_root so markdown2pdf never falls back to
             // unconfined relative path reads against the process CWD.
-            fallback =
-                std::env::temp_dir().join(format!("gist-no-media-{}", nanoid::nanoid!(12)));
+            fallback = std::env::temp_dir().join(format!("gist-no-media-{}", nanoid::nanoid!(12)));
             &fallback
         }
     };
@@ -405,10 +404,14 @@ mod tests {
         let probe = cwd.join(format!("target/gist-pdf-probe-{}.png", nanoid::nanoid!(6)));
         std::fs::create_dir_all(probe.parent().unwrap()).unwrap();
         std::fs::write(&probe, png).unwrap();
-        let rel = probe.strip_prefix(&cwd).unwrap().to_string_lossy().into_owned();
+        let rel = probe
+            .strip_prefix(&cwd)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
         let md = format!("# Test\n\n![secret]({rel})\n");
-        let pdf = render_with_media(Kind::Markdown, "Test", "t.md", md.as_bytes(), None)
-            .expect("pdf");
+        let pdf =
+            render_with_media(Kind::Markdown, "Test", "t.md", md.as_bytes(), None).expect("pdf");
         let _ = std::fs::remove_file(&probe);
         let plain = inflate_pdf_streams(&pdf);
         assert!(

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 #[derive(clap::Parser, Debug)]
 #[command(
     name = "gist",
+    version,
     about = "Token-gated document drop for agents",
     disable_help_subcommand = true
 )]
@@ -35,6 +36,9 @@ pub enum Command {
         /// Title shown in the inbox
         #[arg(long, short)]
         title: Option<String>,
+        /// Render HTML as a sandboxed live preview (preserves CSS & JS for UI mockups)
+        #[arg(long)]
+        raw: bool,
     },
     /// List documents as JSON
     List,
@@ -105,7 +109,8 @@ pub fn run(command: Command) -> Result<(), String> {
             project,
             slug,
             title,
-        } => put(file, project, slug, title),
+            raw,
+        } => put(file, project, slug, title, raw),
         Command::List => list(),
         Command::Comments {
             target,
@@ -205,6 +210,7 @@ fn put(
     project: Option<String>,
     slug: Option<String>,
     title: Option<String>,
+    raw: bool,
 ) -> Result<(), String> {
     let cfg = require_config()?;
     let source = crate::media::collect_upload(&file)?;
@@ -215,11 +221,17 @@ fn put(
         format!("invalid slug '{raw_slug}' (use letters, digits, '.', '_' or '-', max 128)")
     })?;
     let ct = content_type_from_filename(&source.type_name);
+    if raw && crate::render::view_kind(&ct, &slug) != crate::render::Kind::Html {
+        return Err("--raw is only supported for HTML files".to_string());
+    }
     let mut req = ureq::put(&format!("{}/d/{project}/{slug}", cfg.cli_url()))
         .set("Authorization", &format!("Bearer {}", cfg.token))
         .set("Content-Type", &ct);
     if let Some(title) = title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         req = req.set("X-Title", &encode_header_value(title));
+    }
+    if raw {
+        req = req.set("X-Gist-Html", "raw");
     }
     // A page upload replaces the previous media set, then sends the files
     // the page references now.
@@ -342,13 +354,11 @@ fn comments(args: CommentsArgs) -> Result<(), String> {
 
 fn split_target(target: &str) -> Result<(String, String), String> {
     let target = target.trim().trim_matches('/');
-    let (project, slug) = target.split_once('/').unwrap_or((
-        crate::store::DEFAULT_PROJECT,
-        target,
-    ));
+    let (project, slug) = target
+        .split_once('/')
+        .unwrap_or((crate::store::DEFAULT_PROJECT, target));
     Store::validate_project(project).map_err(|_| format!("invalid project '{project}'"))?;
-    let slug = Store::normalize_slug(slug)
-        .ok_or_else(|| format!("invalid slug '{slug}'"))?;
+    let slug = Store::normalize_slug(slug).ok_or_else(|| format!("invalid slug '{slug}'"))?;
     Ok((project.to_string(), slug))
 }
 
@@ -497,7 +507,9 @@ mod tests {
     #[test]
     fn cli_subcommands_still_parse() {
         let cli = Cli::try_parse_from(["gist", "put", "notes.md"]).unwrap();
-        assert!(matches!(cli.command, Command::Put { .. }));
+        assert!(matches!(cli.command, Command::Put { raw: false, .. }));
+        let cli = Cli::try_parse_from(["gist", "put", "mockup.html", "--raw"]).unwrap();
+        assert!(matches!(cli.command, Command::Put { raw: true, .. }));
         let cli = Cli::try_parse_from(["gist", "agents", "--only-gist"]).unwrap();
         assert!(matches!(
             cli.command,
@@ -541,5 +553,12 @@ mod tests {
         assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
         assert!(validate_comment_id("c1234abcd").is_ok());
         assert!(validate_comment_id("../etc").is_err());
+    }
+
+    #[test]
+    fn cli_supports_version_flag() {
+        let err = Cli::try_parse_from(["gist", "--version"]).unwrap_err();
+        assert_eq!(err.kind(), clap::error::ErrorKind::DisplayVersion);
+        assert!(err.to_string().contains(env!("CARGO_PKG_VERSION")));
     }
 }

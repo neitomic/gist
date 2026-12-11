@@ -54,6 +54,7 @@
     }
     wireTocToggle();
     wirePageWidth();
+    wirePreviewViewport();
     wireDocMenu();
     addCopyButtons();
     watchToc();
@@ -140,6 +141,36 @@
           localStorage.setItem(WIDTH_KEY, next);
         } catch (e) {}
         document.documentElement.setAttribute("data-width", next);
+      });
+    });
+  }
+
+  function wirePreviewViewport() {
+    var group = document.getElementById("preview-viewport");
+    var stage = document.getElementById("preview-stage");
+    if (!group || !stage) return;
+    var KEY_VP = "gist-preview-viewport";
+    function applyViewport(vp) {
+      if (vp !== "mobile" && vp !== "tablet") vp = "full";
+      stage.setAttribute("data-viewport", vp);
+      group.querySelectorAll("button[data-viewport]").forEach(function (btn) {
+        var active = btn.getAttribute("data-viewport") === vp;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+    }
+    var saved = "full";
+    try {
+      saved = localStorage.getItem(KEY_VP) || "full";
+    } catch (e) {}
+    applyViewport(saved);
+    group.querySelectorAll("button[data-viewport]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var next = btn.getAttribute("data-viewport") || "full";
+        try {
+          localStorage.setItem(KEY_VP, next);
+        } catch (e) {}
+        applyViewport(next);
       });
     });
   }

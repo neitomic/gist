@@ -2,8 +2,14 @@
 name = "gist"
 version = "0.1.0"
 edition = "2021"
-description = "A small token-gated drop box for agent documents"
+rust-version = "1.88"
+description = "A small token-gated document inbox for AI coding agents"
+readme = "README.md"
+repository = "https://github.com/neitomic/gist"
+homepage = "https://github.com/neitomic/gist"
 license = "MIT"
+keywords = ["markdown", "agents", "self-hosted", "inbox", "cli"]
+categories = ["command-line-utilities", "web-programming::http-server"]
 publish = false
 
 [dependencies]
@@ -34,3 +40,6 @@ markdown2pdf = { path = "vendor/markdown2pdf", default-features = false }
 flate2 = "1"
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
+
+[profile.release]
+strip = "symbols"

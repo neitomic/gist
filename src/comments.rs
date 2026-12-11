@@ -147,10 +147,7 @@ pub async fn prepare(
         .zip(anchors)
         .map(|(c, anchor)| to_out(c, anchor, None, None))
         .collect();
-    Ok(PageNotes {
-        rendered,
-        comments,
-    })
+    Ok(PageNotes { rendered, comments })
 }
 
 pub async fn list_doc(
@@ -161,15 +158,7 @@ pub async fn list_doc(
 ) -> Result<Vec<CommentOut>, CommentError> {
     let kind = view_kind(&meta.content_type, &meta.slug);
     let media = format!("{}/media", meta.href());
-    let page = prepare(
-        store,
-        &meta.project,
-        &meta.slug,
-        kind,
-        body,
-        Some(&media),
-    )
-    .await?;
+    let page = prepare(store, &meta.project, &meta.slug, kind, body, Some(&media)).await?;
     Ok(page
         .comments
         .into_iter()
@@ -217,17 +206,20 @@ pub async fn list_inbox(
     Ok(out)
 }
 
+pub async fn open_count(store: &Store, project: &str, slug: &str) -> usize {
+    match store.require_doc(project, slug).await {
+        Ok(dir) => read_comments(&dir)
+            .await
+            .map(|f| f.comments.iter().filter(|c| !c.resolved).count())
+            .unwrap_or(0),
+        Err(_) => 0,
+    }
+}
+
 pub async fn open_counts(store: &Store, docs: &[Meta]) -> Vec<usize> {
     let mut counts = Vec::with_capacity(docs.len());
     for meta in docs {
-        let count = match store.require_doc(&meta.project, &meta.slug).await {
-            Ok(dir) => read_comments(&dir)
-                .await
-                .map(|f| f.comments.iter().filter(|c| !c.resolved).count())
-                .unwrap_or(0),
-            Err(_) => 0,
-        };
-        counts.push(count);
+        counts.push(open_count(store, &meta.project, &meta.slug).await);
     }
     counts
 }
@@ -255,8 +247,7 @@ pub async fn create(
     if text.is_empty() {
         return Err(CommentError::Bad("comment is empty"));
     }
-    if note.quote.trim().chars().count() > MAX_QUOTE
-        || note.body.trim().chars().count() > MAX_BODY
+    if note.quote.trim().chars().count() > MAX_QUOTE || note.body.trim().chars().count() > MAX_BODY
     {
         return Err(CommentError::Bad("comment is too long"));
     }
@@ -472,7 +463,11 @@ fn valid_block_id(id: &str) -> bool {
 
 fn normalize_field(value: &str, max_chars: usize) -> String {
     let text = value.trim();
-    text.chars().take(max_chars).collect::<String>().trim().to_string()
+    text.chars()
+        .take(max_chars)
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 /// Keep the trailing `max_chars` of a prefix so the characters immediately
@@ -481,7 +476,11 @@ fn normalize_tail(value: &str, max_chars: usize) -> String {
     let text = value.trim();
     let count = text.chars().count();
     let skip = count.saturating_sub(max_chars);
-    text.chars().skip(skip).collect::<String>().trim().to_string()
+    text.chars()
+        .skip(skip)
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 async fn read_passages(dir: &Path) -> Result<PassageFile, CommentError> {
@@ -508,11 +507,7 @@ async fn read_json<T: for<'de> Deserialize<'de> + Default>(
     }
 }
 
-async fn write_json(
-    dir: &Path,
-    name: &str,
-    value: &impl Serialize,
-) -> Result<(), CommentError> {
+async fn write_json(dir: &Path, name: &str, value: &impl Serialize) -> Result<(), CommentError> {
     let path = dir.join(name);
     let tmp = dir.join(format!("{name}.{}.tmp", nanoid::nanoid!(8)));
     let bytes = serde_json::to_vec_pretty(value).map_err(|e| CommentError::Store(e.into()))?;
@@ -542,7 +537,13 @@ mod tests {
         let store = Store::new(dir.clone());
         let body = b"First paragraph mentions the target word.\n\nSecond paragraph has lots of leading context words before reaching the unique lead-in phrase for target word.\n";
         let meta = store
-            .put("inbox", "doc.md", "Doc".into(), "text/markdown".into(), body)
+            .put(
+                "inbox",
+                "doc.md",
+                "Doc".into(),
+                "text/markdown".into(),
+                body,
+            )
             .await
             .unwrap();
         let long_prefix = "Second paragraph has lots of leading context words before reaching the unique lead-in phrase for ";
@@ -573,7 +574,13 @@ mod tests {
         let store = Store::new(dir.clone());
         let body = b"# Doc\n\nA passage worth discussing.\n";
         let meta = store
-            .put("inbox", "doc.md", "Doc".into(), "text/markdown".into(), body)
+            .put(
+                "inbox",
+                "doc.md",
+                "Doc".into(),
+                "text/markdown".into(),
+                body,
+            )
             .await
             .unwrap();
         let created = create(
@@ -598,9 +605,16 @@ mod tests {
             let meta = meta.clone();
             let id = created.id.clone();
             tasks.push(tokio::spawn(async move {
-                reply(&store, &meta, &id, &format!("reply {i}"), "bot", "http://gist.test")
-                    .await
-                    .unwrap()
+                reply(
+                    &store,
+                    &meta,
+                    &id,
+                    &format!("reply {i}"),
+                    "bot",
+                    "http://gist.test",
+                )
+                .await
+                .unwrap()
             }));
         }
         for t in tasks {

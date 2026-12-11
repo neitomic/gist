@@ -25,6 +25,8 @@ pub struct Meta {
     pub title: String,
     pub content_type: String,
     pub bytes: u64,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub raw_html: bool,
     #[serde(with = "time::serde::rfc3339")]
     pub created: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
@@ -33,6 +35,10 @@ pub struct Meta {
 
 fn default_project() -> String {
     DEFAULT_PROJECT.to_string()
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 impl Meta {
@@ -162,6 +168,7 @@ impl Store {
         Ok(nested)
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub async fn put(
         &self,
         project: &str,
@@ -169,6 +176,19 @@ impl Store {
         title: String,
         content_type: String,
         body: &[u8],
+    ) -> Result<Meta, StoreError> {
+        self.put_with_raw(project, slug, title, content_type, body, false)
+            .await
+    }
+
+    pub async fn put_with_raw(
+        &self,
+        project: &str,
+        slug: &str,
+        title: String,
+        content_type: String,
+        body: &[u8],
+        raw_html: bool,
     ) -> Result<Meta, StoreError> {
         let lock = self.doc_lock(project, slug);
         let _guard = lock.lock().await;
@@ -194,6 +214,7 @@ impl Store {
             title,
             content_type,
             bytes: body.len() as u64,
+            raw_html,
             created,
             updated: now,
         };

@@ -40,12 +40,7 @@ pub enum Target {
 }
 
 impl Target {
-    pub const ALL: [Target; 4] = [
-        Target::Agents,
-        Target::Claude,
-        Target::Codex,
-        Target::Grok,
-    ];
+    pub const ALL: [Target; 4] = [Target::Agents, Target::Claude, Target::Codex, Target::Grok];
 
     /// Also the agent's dot-directory: `.agents`, `.claude`, `.codex`, `.grok`.
     pub fn name(self) -> &'static str {
@@ -155,10 +150,7 @@ fn install_diagram_design(chosen: &[Target], root: &Path) -> Result<(), String> 
 
 fn install_diagram_design_from(src: &Path, chosen: &[Target], root: &Path) -> Result<(), String> {
     if !src.join("SKILL.md").is_file() {
-        return Err(format!(
-            "missing SKILL.md under {}",
-            src.display()
-        ));
+        return Err(format!("missing SKILL.md under {}", src.display()));
     }
     if chosen.is_empty() {
         return Ok(());
@@ -189,7 +181,12 @@ fn install_diagram_design_from(src: &Path, chosen: &[Target], root: &Path) -> Re
             fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
         link_or_copy_dir(&canonical, &dest)?;
-        println!("{:<7} {} -> {}", t.name(), dest.display(), canonical.display());
+        println!(
+            "{:<7} {} -> {}",
+            t.name(),
+            dest.display(),
+            canonical.display()
+        );
     }
     Ok(())
 }

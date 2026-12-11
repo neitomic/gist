@@ -173,6 +173,9 @@ footer.app {
   color: var(--muted); font-size: 0.78rem; padding: 32px 0 48px; text-align: center;
 }
 body.doc-page main { width: min(1320px, calc(100% - 32px)); margin: 22px auto 0; }
+body.doc-page.is-preview main { width: min(1560px, calc(100% - 32px)); }
+body.doc-page.is-preview .doc-head,
+body.doc-page.is-preview .pager { max-width: none; }
 body.doc-page footer.app { display: none; }
 
 .muted { color: var(--muted); }
@@ -244,6 +247,22 @@ button.ghost:hover, a.ghost:hover, .btn.ghost:hover { border-color: var(--line-s
   margin-top: 8px; font-family: var(--mono); font-size: 0.8rem; color: var(--accent); font-weight: 600;
 }
 .form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.check-row {
+  display: flex; align-items: flex-start; gap: 10px; padding: 11px 13px;
+  border: 1px solid var(--line); border-radius: var(--radius-md);
+  background: var(--bg); cursor: pointer; margin: 0;
+}
+.check-row:hover { border-color: var(--line-strong); }
+.check-row input[type="checkbox"] {
+  width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); flex: none;
+}
+.check-row strong { display: block; font-size: 0.86rem; font-weight: 580; color: var(--ink); }
+.check-row small { display: block; font-size: 0.78rem; color: var(--muted); margin-top: 2px; }
+.raw-pill {
+  display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px;
+  font-size: 0.7rem; font-weight: 580; color: var(--ink-2);
+  background: var(--subtle); border: 1px solid var(--line);
+}
 
 /* Inbox */
 .search-row { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
@@ -424,6 +443,42 @@ html:not([data-width]) .width-pick input:checked + label {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 .width-pick input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mode-pick, .viewport-pick {
+  display: inline-flex; align-items: center; padding: 2px; height: 30px;
+  background: var(--subtle); border: 1px solid var(--line); border-radius: 8px; gap: 1px;
+}
+.mode-opt, .viewport-pick button {
+  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px;
+  border: 0; border-radius: 6px; background: transparent; font: inherit;
+  font-size: 0.76rem; font-weight: 540; line-height: 24px;
+  color: var(--muted); text-decoration: none; cursor: pointer; transition: 120ms ease;
+}
+.mode-opt:hover, .viewport-pick button:hover { color: var(--ink); text-decoration: none; }
+.mode-opt.active, .viewport-pick button.active {
+  background: var(--paper); color: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.preview-stage {
+  display: flex; justify-content: center; width: 100%;
+  background: var(--subtle); border: 1px solid var(--line); border-radius: var(--radius-lg);
+  padding: 0; overflow: hidden; box-shadow: var(--shadow-sm);
+}
+.preview-stage[data-viewport="tablet"],
+.preview-stage[data-viewport="mobile"] {
+  padding: 18px 16px;
+}
+.preview-frame {
+  display: block; width: 100%; height: calc(100vh - 11.5rem); min-height: 640px;
+  border: 0; background: #ffffff; transition: width 160ms ease;
+}
+.preview-stage[data-viewport="tablet"] .preview-frame {
+  width: min(768px, 100%); border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md); border: 1px solid var(--line);
+}
+.preview-stage[data-viewport="mobile"] .preview-frame {
+  width: min(390px, 100%); border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md); border: 1px solid var(--line);
+}
 
 /* Overflow menu (Code theme, Print, Delete with confirmation) */
 .more-wrap { position: relative; }
@@ -1308,7 +1363,12 @@ pub fn index(view: &IndexView<'_>) -> String {
         format!(
             r#"<a class="open-filter-btn{on}" href="{href}"><span class="open-dot" aria-hidden="true"></span>Open comments ({n})</a>"#,
             on = on,
-            href = esc(&index_href(view.q, view.project, view.kind, !view.open_only)),
+            href = esc(&index_href(
+                view.q,
+                view.project,
+                view.kind,
+                !view.open_only
+            )),
             n = view.total_open_comments,
         )
     } else {
@@ -1441,6 +1501,11 @@ fn doc_row(d: &Meta, open_comments: usize) -> String {
     } else {
         format!(r#"<span class="open-comments">{open_comments} open</span>"#)
     };
+    let raw_badge = if matches!(k, Kind::Html) && d.raw_html {
+        r#"<span class="raw-pill">preview</span>"#
+    } else {
+        ""
+    };
     let pdf_quick = if matches!(k, Kind::File) {
         String::new()
     } else {
@@ -1453,6 +1518,7 @@ fn doc_row(d: &Meta, open_comments: usize) -> String {
     <span class="row-main">
       <span class="row-title-line">
         <span class="title">{title}</span>
+        {raw_badge}
         {notes}
       </span>
       <div class="sub"><code>{slug}</code> · {size}</div>
@@ -1467,6 +1533,7 @@ fn doc_row(d: &Meta, open_comments: usize) -> String {
         badge_cls = badge_cls,
         badge = esc(k.short()),
         title = esc(&d.title),
+        raw_badge = raw_badge,
         notes = notes,
         slug = esc(&d.slug),
         size = esc(&human_size(d.bytes)),
@@ -1509,6 +1576,13 @@ pub fn drop_form() -> String {
         <label for="media">Attached images, audio, or video (optional)</label>
         <input id="media" name="media" type="file" multiple accept="image/*,audio/*,video/*">
       </div>
+      <label class="check-row" for="raw_html">
+        <input id="raw_html" name="raw_html" type="checkbox" value="1">
+        <span>
+          <strong>Render original HTML</strong>
+          <small>Open HTML files as a sandboxed live preview (preserves CSS &amp; JS for UI mockups)</small>
+        </span>
+      </label>
       <div class="form-actions">
         <a class="btn ghost" href="/">Cancel</a>
         <button type="submit" class="solid">Save document</button>
@@ -1532,6 +1606,7 @@ fn article_has_matching_h1(meta: &Meta, rendered: &Rendered) -> bool {
         .is_some_and(|t| t.level == 1 && t.text.trim().eq_ignore_ascii_case(meta.title.trim()))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn document(
     meta: &Meta,
     kind: Kind,
@@ -1539,32 +1614,49 @@ pub fn document(
     newer: Option<&Meta>,
     older: Option<&Meta>,
     notes: Option<NotesEmbed<'_>>,
+    html_preview: bool,
+    open_comments: usize,
 ) -> String {
-    let extra = match kind {
-        Kind::Image => format!(
-            r#"<p><img class="preview" src="{href}/raw" alt="{title}"></p>"#,
+    let preview_mode = matches!(kind, Kind::Html) && html_preview;
+    let extra = if preview_mode {
+        format!(
+            r#"<div class="preview-stage" id="preview-stage" data-viewport="full">
+  <iframe class="preview-frame" src="{href}/preview" title="{title}" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>
+</div>"#,
             href = esc(&meta.href()),
-            title = esc(&meta.title)
-        ),
-        Kind::Pdf => format!(
-            r#"<embed class="pdf" src="{href}/raw" type="application/pdf">"#,
-            href = esc(&meta.href())
-        ),
-        Kind::File => format!(
-            r#"<div class="card pad"><p>Binary file ({ct}, {size}).</p>
+            title = esc(&meta.title),
+        )
+    } else {
+        match kind {
+            Kind::Image => format!(
+                r#"<p><img class="preview" src="{href}/raw" alt="{title}"></p>"#,
+                href = esc(&meta.href()),
+                title = esc(&meta.title)
+            ),
+            Kind::Pdf => format!(
+                r#"<embed class="pdf" src="{href}/raw" type="application/pdf">"#,
+                href = esc(&meta.href())
+            ),
+            Kind::File => format!(
+                r#"<div class="card pad"><p>Binary file ({ct}, {size}).</p>
                <p><a class="btn" href="{href}/raw">Download</a></p></div>"#,
-            ct = esc(&meta.content_type),
-            size = esc(&human_size(meta.bytes)),
-            href = esc(&meta.href())
-        ),
-        _ => rendered.html.clone(),
+                ct = esc(&meta.content_type),
+                size = esc(&human_size(meta.bytes)),
+                href = esc(&meta.href())
+            ),
+            _ => rendered.html.clone(),
+        }
     };
 
-    let toc_html = toc_nav(&rendered.toc);
+    let toc_html = if preview_mode {
+        String::new()
+    } else {
+        toc_nav(&rendered.toc)
+    };
     let has_toc = !toc_html.is_empty();
-    let commentable = notes.is_some();
+    let commentable = !preview_mode && notes.is_some();
     let comments_url = format!("{}/comments", meta.href());
-    let article = if matches!(kind, Kind::Markdown | Kind::Html | Kind::Text) {
+    let article = if !preview_mode && matches!(kind, Kind::Markdown | Kind::Html | Kind::Text) {
         let url_attr = if commentable {
             format!(" data-comments-url=\"{}\"", esc(&comments_url))
         } else {
@@ -1590,7 +1682,7 @@ pub fn document(
             article = article,
             rail = rail
         )
-    } else if matches!(kind, Kind::Markdown | Kind::Html | Kind::Text) {
+    } else if !preview_mode && matches!(kind, Kind::Markdown | Kind::Html | Kind::Text) {
         format!(
             r#"<div class="doc-layout">{article}{rail}</div>"#,
             article = article,
@@ -1648,7 +1740,63 @@ pub fn document(
         r#"<script src="/static/doc.js?v={}"></script>"#,
         asset_rev(include_str!("../static/doc.js"))
     );
-    let pdf_btn = pdf_action(kind, meta);
+    let pdf_btn = if preview_mode {
+        String::new()
+    } else {
+        pdf_action(kind, meta)
+    };
+    let html_mode_pick = if matches!(kind, Kind::Html) {
+        let p_cls = if preview_mode {
+            "mode-opt active"
+        } else {
+            "mode-opt"
+        };
+        let s_cls = if preview_mode {
+            "mode-opt"
+        } else {
+            "mode-opt active"
+        };
+        let badge = if preview_mode && open_comments > 0 {
+            format!(r#" <span class="badge-num">{open_comments}</span>"#)
+        } else {
+            String::new()
+        };
+        format!(
+            r#"<div class="mode-pick" role="group" aria-label="HTML view">
+      <a class="{p_cls}" href="{href}?view=preview"{p_cur}>Preview</a>
+      <a class="{s_cls}" href="{href}?view=sanitized"{s_cur}>Sanitized{badge}</a>
+    </div>"#,
+            p_cls = p_cls,
+            s_cls = s_cls,
+            href = esc(&meta.href()),
+            p_cur = if preview_mode {
+                r#" aria-current="page""#
+            } else {
+                ""
+            },
+            s_cur = if preview_mode {
+                ""
+            } else {
+                r#" aria-current="page""#
+            },
+            badge = badge,
+        )
+    } else {
+        String::new()
+    };
+    let size_control = if preview_mode {
+        viewport_pick()
+    } else {
+        width_pick()
+    };
+    let open_preview_btn = if preview_mode {
+        format!(
+            r#"<a class="tool-btn" href="{href}/preview" target="_blank" rel="noopener">Open ↗</a>"#,
+            href = esc(&meta.href())
+        )
+    } else {
+        String::new()
+    };
     let (comments_btn, comments_json) = if let Some(notes) = notes {
         let badge = if notes.open == 0 {
             String::new()
@@ -1678,7 +1826,7 @@ pub fn document(
     } else {
         ""
     };
-    let title_heading = if article_has_matching_h1(meta, rendered) {
+    let title_heading = if !preview_mode && article_has_matching_h1(meta, rendered) {
         String::new()
     } else {
         format!("<h2>{}</h2>", esc(&meta.title))
@@ -1690,12 +1838,20 @@ pub fn document(
         slug = esc(&meta.slug),
     );
     let mut body_class = "doc-page".to_string();
+    if preview_mode {
+        body_class.push_str(" is-preview");
+    }
     if rendered.has_code {
         body_class.push_str(" has-code");
     }
     if rendered.has_mermaid {
         body_class.push_str(" has-mermaid");
     }
+    let kind_label = if preview_mode {
+        "HTML (sandboxed preview)"
+    } else {
+        kind.label()
+    };
 
     shell_ex(
         &meta.title,
@@ -1707,10 +1863,12 @@ pub fn document(
   <div class="doc-head-row">
     <p class="meta-line">{kind} · {size} · {when}</p>
     <div class="actions">
+      {html_mode_pick}
       {toc_btn}
-      {width_pick}
+      {size_control}
       {comments_btn}
       <span class="nav-sep" aria-hidden="true"></span>
+      {open_preview_btn}
       <a class="tool-btn" href="{href}/raw">Raw</a>
       {pdf_btn}
       <div class="more-wrap">
@@ -1737,16 +1895,18 @@ pub fn document(
 </nav>
 "#,
             title_heading = title_heading,
-            kind = esc(kind.label()),
+            kind = esc(kind_label),
             href = esc(&meta.href()),
             size = esc(&human_size(meta.bytes)),
             when = time_el(&meta.updated),
+            html_mode_pick = html_mode_pick,
             pdf_btn = pdf_btn,
+            open_preview_btn = open_preview_btn,
             toc_btn = toc_btn,
             comments_btn = comments_btn,
             lost_tray = lost_tray,
             comments_json = comments_json,
-            width_pick = width_pick(),
+            size_control = size_control,
             theme_pick = theme_pick,
             body_html = body_html,
             newer = newer_link,
@@ -1892,6 +2052,14 @@ fn width_pick() -> &'static str {
   </div>"#
 }
 
+fn viewport_pick() -> &'static str {
+    r#"<div class="viewport-pick" id="preview-viewport" role="group" aria-label="Preview viewport">
+    <button type="button" data-viewport="mobile" aria-pressed="false">Mobile</button>
+    <button type="button" data-viewport="tablet" aria-pressed="false">Tablet</button>
+    <button type="button" data-viewport="full" class="active" aria-pressed="true">Full</button>
+  </div>"#
+}
+
 fn pdf_action(kind: Kind, meta: &Meta) -> String {
     if matches!(kind, Kind::File) {
         return String::new();
@@ -2030,6 +2198,7 @@ mod tests {
             title: "Cutover".into(),
             content_type: "text/html".into(),
             bytes: 200,
+            raw_html: false,
             created: OffsetDateTime::now_utc(),
             updated: OffsetDateTime::now_utc(),
         };
@@ -2055,7 +2224,7 @@ mod tests {
             has_mermaid: false,
             has_code: false,
         };
-        let html = document(&meta, Kind::Html, &rendered, None, None, None);
+        let html = document(&meta, Kind::Html, &rendered, None, None, None, false, 0);
         assert!(html.contains("class=\"doc-layout has-toc\""));
         assert!(html.contains("On this page"));
         assert!(html.contains("/static/doc.js"));
@@ -2068,6 +2237,39 @@ mod tests {
         assert!(html.contains("for=\"toc-toggle\""));
         assert!(html.contains("html[data-toc=\"off\"] .doc-layout > nav.toc,"));
         assert!(html.contains(".doc-head:has(#toc-toggle:not(:checked)) + .doc-layout > nav.toc"));
+        assert!(html.contains("href=\"/d/inbox/cutover.html?view=preview\""));
+    }
+
+    #[test]
+    fn raw_html_preview_renders_sandboxed_iframe_and_viewport_controls() {
+        let meta = Meta {
+            project: "ui".into(),
+            slug: "mockup.html".into(),
+            title: "Pricing Mockup".into(),
+            content_type: "text/html".into(),
+            bytes: 1200,
+            raw_html: true,
+            created: OffsetDateTime::now_utc(),
+            updated: OffsetDateTime::now_utc(),
+        };
+        let html = document(
+            &meta,
+            Kind::Html,
+            &Rendered::default(),
+            None,
+            None,
+            None,
+            true,
+            2,
+        );
+        assert!(html.contains("class=\"doc-page is-preview\""));
+        assert!(html.contains("class=\"preview-frame\""));
+        assert!(html.contains("src=\"/d/ui/mockup.html/preview\""));
+        assert!(html.contains("sandbox=\"allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox\""));
+        assert!(!html.contains("allow-same-origin"));
+        assert!(html.contains("id=\"preview-viewport\""));
+        assert!(html.contains("href=\"/d/ui/mockup.html?view=sanitized\""));
+        assert!(html.contains("badge-num\">2</span>"));
     }
 
     #[test]
@@ -2078,10 +2280,20 @@ mod tests {
             title: "Notes".into(),
             content_type: "text/markdown".into(),
             bytes: 12,
+            raw_html: false,
             created: OffsetDateTime::now_utc(),
             updated: OffsetDateTime::now_utc(),
         };
-        let html = document(&meta, Kind::Markdown, &Rendered::default(), None, None, None);
+        let html = document(
+            &meta,
+            Kind::Markdown,
+            &Rendered::default(),
+            None,
+            None,
+            None,
+            false,
+            0,
+        );
         assert!(!html.contains("id=\"toc-toggle\""));
     }
 
@@ -2126,10 +2338,20 @@ mod tests {
             title: "Notes".into(),
             content_type: "text/markdown".into(),
             bytes: 12,
+            raw_html: false,
             created: OffsetDateTime::now_utc(),
             updated: OffsetDateTime::now_utc(),
         };
-        let html = document(&meta, Kind::Markdown, &Rendered::default(), None, None, None);
+        let html = document(
+            &meta,
+            Kind::Markdown,
+            &Rendered::default(),
+            None,
+            None,
+            None,
+            false,
+            0,
+        );
         assert!(html.contains("role=\"radiogroup\" aria-label=\"Page width\""));
         assert!(html.contains("id=\"width-s\""));
         assert!(html.contains("id=\"width-m\""));
@@ -2156,10 +2378,20 @@ mod tests {
             title: "Notes".into(),
             content_type: "text/markdown".into(),
             bytes: 12,
+            raw_html: false,
             created: OffsetDateTime::now_utc(),
             updated: OffsetDateTime::now_utc(),
         };
-        let html = document(&meta, Kind::Markdown, &Rendered::default(), None, None, None);
+        let html = document(
+            &meta,
+            Kind::Markdown,
+            &Rendered::default(),
+            None,
+            None,
+            None,
+            false,
+            0,
+        );
         assert!(html.contains("href=\"/d/inbox/notes.md/pdf\""));
         assert!(html.contains("download=\"notes.pdf\""));
         assert!(html.contains("/static/doc.js"));
@@ -2174,10 +2406,20 @@ mod tests {
             title: "Report".into(),
             content_type: "application/pdf".into(),
             bytes: 100,
+            raw_html: false,
             created: OffsetDateTime::now_utc(),
             updated: OffsetDateTime::now_utc(),
         };
-        let html = document(&meta, Kind::Pdf, &Rendered::default(), None, None, None);
+        let html = document(
+            &meta,
+            Kind::Pdf,
+            &Rendered::default(),
+            None,
+            None,
+            None,
+            false,
+            0,
+        );
         assert!(html.contains("download=\"report.pdf\""));
         assert!(html.contains("/d/inbox/report.pdf/pdf"));
         assert!(!html.contains("id=\"export-pdf\""));
